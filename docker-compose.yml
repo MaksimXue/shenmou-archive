@@ -1,0 +1,20 @@
+services:
+  shenmou-archive:
+    build: .
+    image: shenmou-archive:latest
+    container_name: shenmou-archive
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./data:/data
+    environment:
+      TZ: Asia/Shanghai
+      DATA_DIR: /data
+      # 账号密码只在网页“设置”里填写（保存在 ./data/config.json），不再用环境变量
+      # 设备 SN/ProductKey 在“设置”里点“测试连接”后会自动获取回填，一般无需配置
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
