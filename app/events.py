@@ -5,7 +5,7 @@ from . import config, db
 from .auth import AccountSession, call_api
 
 TZ8 = config.TZ8
-LABEL_SAFE = re.compile(r'[\/:*?"<>|\r\n\t]+')
+LABEL_SAFE = re.compile(r'[\\/:*?"<>|\r\n\t]+')
 
 
 def day_bounds_ts(day):

@@ -1,0 +1,851 @@
+const state = {
+  tab: 'overview',
+  kind: 'all',
+  labels: [],
+  labelOptions: [],
+  page: 1,
+  pageSize: 20,
+  total: 0,
+  recIds: [],
+  currentRec: null,
+  usePreview: true,
+  previewTaskId: null,
+  timers: {},
+  tasks: [],
+  authed: true,
+  serviceEnabled: true,
+  authEnabled: false,
+};
+
+const TYPE_NAMES = { event: '事件下载', range: '手动导出', scan: '事件扫描', preview: '转码预览' };
+const STATUS_MAP = {
+  queued: ['等待中', 'gray'],
+  running: ['进行中', 'blue'],
+  done: ['已完成', 'green'],
+  failed: ['失败', 'red'],
+  cancelled: ['已取消', 'orange'],
+};
+
+function $(id) { return document.getElementById(id); }
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function fmtBytes(n) {
+  n = Number(n || 0);
+  if (n >= 1073741824) return (n / 1073741824).toFixed(2) + ' GB';
+  if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
+  if (n >= 1024) return (n / 1024).toFixed(0) + ' KB';
+  return n + ' B';
+}
+function fmtDur(sec) {
+  sec = Math.round(Number(sec || 0));
+  if (sec < 60) return sec + ' 秒';
+  if (sec < 3600) return Math.floor(sec / 60) + ' 分 ' + (sec % 60) + ' 秒';
+  return Math.floor(sec / 3600) + ' 小时 ' + Math.floor((sec % 3600) / 60) + ' 分';
+}
+function fmtTs(ts) {
+  if (!ts) return '-';
+  const d = new Date(ts * 1000);
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+function fmtTsS(ts) {
+  if (!ts) return '-';
+  const d = new Date(ts * 1000);
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+function fmtClock(ts) {
+  if (!ts) return '-';
+  const d = new Date(ts * 1000);
+  const p = n => String(n).padStart(2, '0');
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+function fmtUptime(sec) {
+  sec = Math.max(0, Math.floor(Number(sec || 0)));
+  const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60);
+  if (d > 0) return `${d} 天 ${h} 小时 ${m} 分`;
+  if (h > 0) return `${h} 小时 ${m} 分`;
+  if (m > 0) return `${m} 分 ${sec % 60} 秒`;
+  return `${sec} 秒`;
+}
+function todayStr(offset = 0) {
+  const d = new Date(Date.now() + offset * 86400000);
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+function toast(msg, ms = 2600) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.classList.remove('hidden');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => t.classList.add('hidden'), ms);
+}
+async function api(path, opts = {}) {
+  const headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
+  const r = await fetch(path, Object.assign({ cache: 'no-store' }, opts, { headers }));
+  const ct = r.headers.get('content-type') || '';
+  let data = null;
+  if (ct.includes('json')) data = await r.json();
+  if (r.status === 401 && !path.startsWith('/api/auth/')) {
+    showLogin();
+    const err = new Error('需要登录');
+    err.auth = true;
+    throw err;
+  }
+  if (!r.ok) {
+    const msg = (data && (data.detail || data.message)) || ('请求失败 ' + r.status);
+    throw new Error(typeof msg === 'string' ? msg : JSON.stringify(msg));
+  }
+  return data;
+}
+
+/* ---------- login / logout ---------- */
+function showLogin() {
+  state.authed = false;
+  $('loginOverlay').classList.remove('hidden');
+  $('logoutBtn').classList.add('hidden');
+  setTimeout(() => { try { $('loginPass').focus(); } catch (e) { } }, 60);
+}
+function hideLogin() {
+  $('loginOverlay').classList.add('hidden');
+  $('loginError').classList.add('hidden');
+}
+async function checkAuth() {
+  try {
+    const s = await fetch('/api/auth/status', { cache: 'no-store' }).then(r => r.json());
+    if (s.required && !s.authed) { showLogin(); return false; }
+    state.authed = true;
+    hideLogin();
+    $('logoutBtn').classList.toggle('hidden', !s.required);
+    return true;
+  } catch (e) {
+    state.authed = true;
+    return true;
+  }
+}
+async function submitLogin() {
+  const pw = $('loginPass').value;
+  const err = $('loginError');
+  try {
+    const r = await fetch('/api/auth/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: pw }),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      err.textContent = (typeof d.detail === 'string' ? d.detail : '') || '密码不正确';
+      err.classList.remove('hidden');
+      return;
+    }
+    $('loginPass').value = '';
+    hideLogin();
+    state.authed = true;
+    const s = await fetch('/api/auth/status', { cache: 'no-store' }).then(x => x.json()).catch(() => ({}));
+    $('logoutBtn').classList.toggle('hidden', !s.required);
+    switchTab(state.tab || 'overview');
+  } catch (e) {
+    err.textContent = '登录失败：' + e.message;
+    err.classList.remove('hidden');
+  }
+}
+async function logout() {
+  try { await api('/api/auth/logout', { method: 'POST', body: '{}' }); } catch (e) { }
+  state.authed = false;
+  $('loginPass').value = '';
+  showLogin();
+}
+
+/* ---------- tabs ---------- */
+document.querySelectorAll('.tab').forEach(btn => {
+  btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+});
+function switchTab(tab) {
+  state.tab = tab;
+  document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  document.querySelectorAll('.page').forEach(p => p.classList.toggle('hidden', p.id !== 'page-' + tab));
+  if (tab === 'overview') loadOverview();
+  if (tab === 'library') loadRecordings();
+  if (tab === 'tasks') loadTasks();
+  if (tab === 'settings') loadSettings();
+  if (tab === 'export') initExportDefaults();
+}
+
+/* ---------- overview ---------- */
+async function loadOverview() {
+  try {
+    const d = await api('/api/overview');
+    renderOverview(d);
+  } catch (e) { /* silent */ }
+}
+function scanSummary(sc) {
+  sc = sc || {};
+  const badge = sc.running
+    ? '<span class="badge blue">进行中</span>'
+    : (!sc.enabled ? '<span class="badge gray">未启用</span>'
+      : (sc.last_ok === false ? '<span class="badge red">最近失败</span>' : '<span class="badge green">自动扫描中</span>'));
+  const last = sc.running ? '正在扫描…' : (sc.last_time ? fmtTsS(sc.last_time) : '尚未扫描');
+  let result = '-';
+  if (sc.running) result = sc.running_message || '正在扫描…';
+  else if (sc.last_ok === false) result = '❌ ' + (sc.last_message || sc.last_error || '扫描失败');
+  else if (sc.last_message) result = '✅ ' + sc.last_message;
+  let next = '-';
+  if (!sc.enabled) {
+    if (!sc.service_enabled) next = '后台服务已暂停';
+    else if (!sc.has_credentials) next = '未配置神眸账号';
+    else next = '自动轮询已关闭';
+  } else if (sc.running) next = '本轮完成后按间隔继续';
+  else if (sc.next_time) next = fmtTsS(sc.next_time);
+  else next = '即将开始';
+  return { badge, last, result, next };
+}
+function retentionText(r) {
+  r = r || {};
+  const days = Number(r.days || 0), gb = Number(r.max_gb || 0);
+  const a = days > 0 ? days + ' 天' : '';
+  const b = gb > 0 ? gb + ' GB' : '';
+  return (a && b) ? (a + ' / ' + b) : (a || b || '不限制');
+}
+function renderOverview(d) {
+  const ev = d.counts.event || { count: 0, size: 0 };
+  const cr = d.counts.range || { count: 0, size: 0 };
+  const freePct = d.disk.total ? Math.round(d.disk.free / d.disk.total * 100) : 0;
+  $('statsGrid').innerHTML = `
+    <div class="card stat-card"><div class="label">全部录像</div><div class="value">${d.total_recordings}</div><div class="sub">占用 ${fmtBytes(d.total_size)}</div></div>
+    <div class="card stat-card"><div class="label">事件片段</div><div class="value">${ev.count}</div><div class="sub">${fmtBytes(ev.size)}</div></div>
+    <div class="card stat-card"><div class="label">手动时段</div><div class="value">${cr.count || 0}</div><div class="sub">${fmtBytes(cr.size || 0)}</div></div>
+    <div class="card stat-card"><div class="label">磁盘剩余</div><div class="value">${fmtBytes(d.disk.free)}</div><div class="sub">共 ${fmtBytes(d.disk.total)} · 可用 ${freePct}%</div></div>`;
+
+  const badge = $('taskBadge');
+  badge.classList.toggle('show', !!d.running_task || d.queued_tasks > 0);
+
+  if (d.running_task) {
+    const t = d.running_task;
+    $('runningBox').innerHTML = `
+      <div class="task-line">
+        <div class="top"><strong>${esc(t.title)}</strong><span class="badge blue">${TYPE_NAMES[t.type] || t.type}</span></div>
+        <div class="progress"><div style="width:${Math.round((t.progress || 0) * 100)}%"></div></div>
+        <div class="muted small" style="margin-top:4px">${esc(t.message || '')}</div>
+      </div>`;
+    $('taskSummary').textContent = `进行中 1 · 排队 ${d.queued_tasks}`;
+  } else {
+    $('runningBox').innerHTML = `<div class="muted" style="padding:14px 0">当前没有运行中的任务${d.queued_tasks ? `，排队 ${d.queued_tasks} 个` : ''}</div>`;
+    $('taskSummary').textContent = d.queued_tasks ? `排队 ${d.queued_tasks}` : '空闲';
+  }
+  $('recentTasks').innerHTML = (d.recent_tasks || []).map(t => {
+    const st = STATUS_MAP[t.status] || ['?', 'gray'];
+    return `<div class="mini-item"><span class="badge ${st[1]}">${st[0]}</span><span class="t" title="${esc(t.title)}">${esc(TYPE_NAMES[t.type] || t.type)} · ${esc(t.title)}</span><span class="muted small">${fmtClock(t.created_at)}</span></div>`;
+  }).join('') || '<div class="muted small">暂无任务</div>';
+
+  const sch = d.config;
+  const svcOn = d.service_enabled !== false;
+  const sc = scanSummary(d.scan_status);
+  $('scheduleBox').innerHTML = `
+    <div class="k">后台服务</div><div>${svcOn ? '<span class="badge green">运行中</span>' : '<span class="badge orange">已暂停</span> <span class="muted small">可在“设置”中启动</span>'}</div>
+    <div class="k">事件自动扫描</div><div>${sc.badge} ${sch.events.enabled ? `<span class="muted small">每 ${sch.events.interval_min} 分钟</span>` : ''}</div>
+    <div class="k">最近扫描</div><div>${esc(sc.last)}</div>
+    <div class="k">扫描结果</div><div>${esc(sc.result)}</div>
+    <div class="k">下次扫描</div><div>${esc(sc.next)}</div>
+    <div class="k">自动保留</div><div>${esc(retentionText(sch.retention))}</div>
+    <div class="k">上次清理</div><div>${d.last_retention ? esc(fmtTs(d.last_retention.at) + ' · 删除 ' + d.last_retention.count + ' 条') : '暂无'}</div>
+    <div class="k">下载倍速</div><div>${sch.speed}x</div>`;
+  $('brandSub').textContent = `设备 ${d.device_sn}`;
+  const dev = d.device;
+  $('deviceBox').innerHTML = dev
+    ? `<span class="badge green">设备信息</span> ${esc(dev.devModel || '')} · ${esc(dev.deviceName || '')} · 固件 ${esc(dev.firmwareVersion || '-')}`
+    : (d.account_configured ? '<span class="muted">点击“测试设备连接”获取设备信息</span>' : '<span style="color:#b45309">尚未配置神眸账号：请到“设置 → 账号与设备”填写手机号和密码并保存。</span>');
+}
+async function scanEvents() {
+  try {
+    await api('/api/scan', { method: 'POST', body: JSON.stringify({}) });
+    toast('已开始扫描事件，可在任务中心查看进度');
+    if (state.tab === 'tasks') loadTasks();
+    else loadOverview();
+  } catch (e) { toast(e.message); }
+}
+async function testDevice(fromSettings = false) {
+  toast('正在连接神眸云端…');
+  try {
+    const body = {};
+    if (fromSettings === true) {
+      const u = $('stUser').value.trim();
+      const p = $('stPass').value;
+      if (!u) return toast('请先填写神眸账号（手机号）', 3500);
+      body.account_user = u;
+      if (p) body.account_password = p;
+      body.device_sn = $('stSn').value.trim();
+    }
+    const r = await api('/api/test-device', { method: 'POST', body: JSON.stringify(body) });
+    if (r.ok) {
+      const dev = r.device;
+      const tail = fromSettings === true ? '（尚未保存，请点下方“保存设置”）' : '';
+      // 后端会在 SN/ProductKey 为空时自动回填，这里同步显示到表单（不重载整个设置页，避免清空未保存的账号密码）
+      if (fromSettings === true && dev.deviceName && !$('stSn').value.trim()) $('stSn').value = dev.deviceName;
+      if (fromSettings === true && dev.productKey && !$('stPk').value.trim()) $('stPk').value = dev.productKey;
+      toast(`连接成功：${dev.devModel || ''} ${dev.deviceName || ''} 固件 ${dev.firmwareVersion || '-'}${tail}`, 4500);
+      if (state.tab === 'overview') loadOverview();
+    } else {
+      toast('连接失败：' + r.error, 5000);
+    }
+  } catch (e) { toast(e.message, 5000); }
+}
+
+/* ---------- library ---------- */
+document.querySelectorAll('#kindFilter .seg').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('#kindFilter .seg').forEach(x => x.classList.remove('active'));
+  b.classList.add('active');
+  state.kind = b.dataset.kind;
+  loadRecordings(1);
+}));
+document.addEventListener('click', e => {
+  const drop = $('labelDrop');
+  if (drop && !drop.classList.contains('hidden') && !drop.contains(e.target)) {
+    $('labelPop').classList.add('hidden');
+  }
+});
+function toggleLabelDrop() {
+  const pop = $('labelPop');
+  if (pop.classList.contains('hidden')) renderLabelOptions();
+  if (pop.classList.contains('hidden')) pop.classList.remove('hidden');
+  else pop.classList.add('hidden');
+}
+function renderLabelOptions() {
+  const cur = state.labels;
+  $('labelOptions').innerHTML = (state.labelOptions || []).map(l =>
+    `<label><input type="checkbox" value="${esc(l)}" ${cur.indexOf(l) >= 0 ? 'checked' : ''}> ${esc(l)}</label>`
+  ).join('') || '<div class="muted small">暂无事件类型</div>';
+}
+function clearLabels() {
+  state.labels = [];
+  renderLabelOptions();
+  updateLabelBtn();
+  loadRecordings(1);
+}
+function applyLabels() {
+  const boxes = $('labelOptions').querySelectorAll('input[type=checkbox]');
+  state.labels = [];
+  for (let i = 0; i < boxes.length; i++) if (boxes[i].checked) state.labels.push(boxes[i].value);
+  $('labelPop').classList.add('hidden');
+  updateLabelBtn();
+  loadRecordings(1);
+}
+function updateLabelBtn() {
+  const show = state.kind !== 'range';
+  $('labelDrop').classList.toggle('hidden', !show);
+  $('labelBtn').textContent = state.labels.length ? '事件类型 (' + state.labels.length + ')' : '事件类型';
+  if (state.labels.length) $('labelBtn').classList.add('primary');
+  else $('labelBtn').classList.remove('primary');
+}
+function setDateRange(mode) {
+  if (mode === 'all') { $('dateFrom').value = ''; $('dateTo').value = ''; }
+  else {
+    const days = mode === 'today' ? 1 : (mode === '7d' ? 7 : 30);
+    $('dateFrom').value = todayStr(-(days - 1));
+    $('dateTo').value = todayStr(0);
+  }
+  loadRecordings(1);
+}
+function libraryParams(maxSize) {
+  const p = new URLSearchParams();
+  p.set('kind', state.kind);
+  p.set('page_size', String(maxSize || state.pageSize));
+  if ($('dateFrom').value) p.set('date_from', $('dateFrom').value);
+  if ($('dateTo').value) p.set('date_to', $('dateTo').value);
+  if (state.kind !== 'range' && state.labels.length) p.set('labels', state.labels.join(','));
+  return p;
+}
+async function loadRecordings(page) {
+  const p = page || state.page || 1;
+  state.page = p;
+  const params = libraryParams();
+  params.set('page', String(p));
+  let d;
+  try { d = await api('/api/recordings?' + params.toString()); } catch (e) { return; }
+  state.total = d.total || 0;
+  state.labelOptions = d.label_options || [];
+  state.recIds = (d.items || []).map(r => r.id);
+  updateLabelBtn();
+  if ($('labelPop').classList.contains('hidden')) renderLabelOptions();
+  const grid = $('recGrid');
+  if (!d.items.length) { grid.innerHTML = ''; $('recEmpty').classList.remove('hidden'); }
+  else {
+    $('recEmpty').classList.add('hidden');
+    grid.innerHTML = d.items.map(r => {
+      const kindBadge = r.kind === 'event' ? '<span class="badge blue">事件片段</span>' : (r.kind === 'full' ? '<span class="badge purple">全天录像</span>' : '<span class="badge orange">手动时段</span>');
+      const labels = (r.labels || []).map(l => `<span class="badge gray">${esc(l)}</span>`).join('');
+      const partialBadge = r.partial ? '<span class="badge orange">部分</span>' : '';
+      const thumb = r.thumb_url ? `<img src="${r.thumb_url}" loading="lazy" alt="">` : `<span>${r.kind === 'event' ? '事件片段' : '录像'}</span>`;
+      return `<div class="rec-card">
+        <div class="rec-thumb" onclick="openPlayer(${r.id})">${thumb}<div class="play-hint"><span>点击播放</span></div></div>
+        <div class="rec-body">
+          <div class="rec-title" title="${esc(r.title)}">${esc(recDisplayName(r))}</div>
+          <div class="rec-meta">${kindBadge}${labels}${partialBadge}</div>
+          <div class="rec-meta"><span>${fmtDur(r.duration)}</span><span>·</span><span>${fmtBytes(r.size)}</span>${r.width ? `<span>·</span><span>${r.width}×${r.height}</span>` : ''}${r.has_preview ? '<span class="badge green">已转码预览</span>' : ''}</div>
+          <div class="rec-actions">
+            <button class="btn small primary" onclick="openPlayer(${r.id})">播放</button>
+            <a class="btn small" href="${r.download_url}" download>下载</a>
+            ${r.has_preview ? '' : `<button class="btn small" onclick="requestPreviewFor(${r.id}, this)">转码预览</button>`}
+            <button class="btn small danger" onclick="deleteRecording(${r.id})">删除</button>
+          </div>
+        </div>
+      </div>`;
+    }).join('');
+  }
+  renderPager();
+}
+function renderPager() {
+  const pages = Math.max(1, Math.ceil(state.total / state.pageSize));
+  if (state.page > pages) { loadRecordings(pages); return; }
+  $('recPager').innerHTML = `
+    <span>共 ${state.total} 条 · 第 ${state.page} / ${pages} 页</span>
+    <select id="recPageSize" class="input small-sel" onchange="changePageSize(this.value)">
+      <option value="20" ${state.pageSize === 20 ? 'selected' : ''}>20 / 页</option>
+      <option value="50" ${state.pageSize === 50 ? 'selected' : ''}>50 / 页</option>
+      <option value="100" ${state.pageSize === 100 ? 'selected' : ''}>100 / 页</option>
+    </select>
+    <button class="btn small" onclick="loadRecordings(${state.page - 1})" ${state.page <= 1 ? 'disabled' : ''}>上一页</button>
+    <button class="btn small" onclick="loadRecordings(${state.page + 1})" ${state.page >= pages ? 'disabled' : ''}>下一页</button>`;
+}
+function changePageSize(v) { state.pageSize = Number(v) || 20; loadRecordings(1); }
+function recDisplayName(r) {
+  if (r.kind === 'full') return (r.date || '') + ' 全天';
+  if (!r.start_ts || !r.end_ts) return r.date || r.title || '';
+  const st = fmtClock(r.start_ts), en = fmtClock(r.end_ts);
+  const sd = new Date(r.start_ts * 1000).getDate();
+  const ed = new Date(r.end_ts * 1000).getDate();
+  if (sd !== ed) return (r.date || '') + ' ' + st + ' - 次日 ' + en;
+  return (r.date || '') + ' ' + st + ' - ' + en;
+}
+
+async function deleteRecording(id) {
+  if (!confirm('确定删除这条录像吗？文件将从磁盘移除。')) return;
+  try { await api('/api/recordings/' + id, { method: 'DELETE' }); toast('已删除'); loadRecordings(); if (state.tab === 'overview') loadOverview(); }
+  catch (e) { toast(e.message); }
+}
+
+/* ---------- player ---------- */
+async function openPlayer(id) {
+  try {
+    const rec = await api('/api/recordings/' + id);
+    if (!state.recIds || state.recIds.indexOf(rec.id) < 0) {
+      try {
+        const p = libraryParams(500);
+        const d = await api('/api/recordings?' + p.toString());
+        state.recIds = (d.items || []).map(r => r.id);
+      } catch (e) { state.recIds = []; }
+    }
+    state.currentRec = rec;
+    state.usePreview = !!rec.has_preview;
+    state.previewTaskId = null;
+    $('playerTitle').textContent = rec.title;
+    $('playerMeta').textContent = `${rec.date} ${fmtClock(rec.start_ts)}-${fmtClock(rec.end_ts)} · ${fmtDur(rec.duration)} · ${fmtBytes(rec.size)}${rec.width ? ` · ${rec.width}×${rec.height} HEVC` : ''}`;
+    $('playerDownload').href = rec.download_url;
+    $('playerDownload').setAttribute('download', '');
+    $('playerNotice').classList.add('hidden');
+    $('playerModal').classList.remove('hidden');
+    applyPlayerSource(rec, state.usePreview, '');
+    applyPlayerSpeed();
+    checkAutoFullscreen();
+  } catch (e) { if (!e.auth) toast(e.message); }
+}
+function applyPlayerSource(rec, usePreview, notice) {
+  const video = $('playerVideo');
+  video.onerror = () => showPlayerNotice(rec.has_preview
+    ? '当前视频无法播放，可点“切换”尝试另一个版本。'
+    : '当前浏览器可能不支持 HEVC(H.265) 直接播放。可点“生成兼容预览”转 720p H.264 后再播放（需等待转码）。');
+  video.src = (usePreview && rec.has_preview ? rec.preview_url : rec.stream_url) + '?t=' + Date.now();
+  video.load();
+  updatePlayerControls(rec);
+  if (notice) showPlayerNotice(notice, true);
+}
+function updatePlayerControls(rec) {
+  const btn = $('playerPreviewBtn');
+  const del = $('playerDeletePreviewBtn');
+  const toggle = $('playerSourceToggle');
+  btn.textContent = rec.has_preview ? '重新生成兼容预览 (720p H.264)' : '生成兼容预览 (720p H.264)';
+  btn.disabled = false;
+  del.disabled = !rec.has_preview;
+  if (rec.has_preview) del.classList.remove('hidden');
+  else del.classList.add('hidden');
+  if (rec.has_preview) {
+    toggle.classList.remove('hidden');
+    toggle.disabled = false;
+    toggle.textContent = state.usePreview ? '播放原文件' : '播放兼容预览';
+  } else {
+    toggle.classList.add('hidden');
+  }
+  const idx = state.recIds.indexOf(rec.id);
+  $('playerPrevBtn').disabled = idx <= 0;
+  $('playerNextBtn').disabled = idx < 0 || idx >= state.recIds.length - 1;
+}
+function togglePlayerSource() {
+  const rec = state.currentRec;
+  if (!rec || !rec.has_preview) return;
+  state.usePreview = !state.usePreview;
+  applyPlayerSource(rec, state.usePreview, state.usePreview ? '已切换到兼容预览。' : '已切换到原文件。');
+}
+function applyPlayerSpeed() {
+  const v = parseFloat($('playerSpeed').value) || 1;
+  try { $('playerVideo').playbackRate = v; } catch (e) { }
+}
+function stepPlayer(delta) {
+  const idx = state.recIds.indexOf(state.currentRec ? state.currentRec.id : -1);
+  const next = idx + delta;
+  if (idx < 0 || next < 0 || next >= state.recIds.length) return;
+  openPlayer(state.recIds[next]);
+}
+function checkAutoFullscreen() {
+  const modal = $('playerModal');
+  if (modal.classList.contains('hidden')) { state._autoFs = false; return; }
+  const landscape = window.innerWidth > window.innerHeight && window.innerHeight <= 600;
+  if (!landscape) { state._autoFs = false; return; }
+  if (state._autoFs) return;
+  state._autoFs = true;
+  const v = $('playerVideo');
+  try {
+    if (typeof v.webkitEnterFullscreen === 'function') v.webkitEnterFullscreen();
+    else if (typeof v.requestFullscreen === 'function') v.requestFullscreen();
+    else if (typeof modal.requestFullscreen === 'function') modal.requestFullscreen();
+  } catch (e) { /* 部分浏览器要求用户手势 */ }
+}
+window.addEventListener('orientationchange', () => setTimeout(checkAutoFullscreen, 250));
+window.addEventListener('resize', () => setTimeout(checkAutoFullscreen, 200));
+async function deletePreview() {
+  const rec = state.currentRec;
+  if (!rec) return;
+  if (!confirm('确定删除这条录像的兼容预览吗？原录像不受影响，播放将切回原文件。')) return;
+  const btn = $('playerDeletePreviewBtn');
+  btn.disabled = true;
+  try {
+    await api('/api/recordings/' + rec.id + '/preview', { method: 'DELETE' });
+    rec.has_preview = false;
+    rec.preview = '';
+    state.usePreview = false;
+    applyPlayerSource(rec, false, '已删除兼容预览，当前播放原文件。');
+    toast('已删除兼容预览');
+    loadRecordings();
+  } catch (e) {
+    if (!e.auth) toast(e.message);
+    btn.disabled = !rec.has_preview;
+  }
+}
+function showPlayerNotice(text, isInfo = false) {
+  const n = $('playerNotice');
+  n.className = 'notice' + (isInfo ? ' info' : '');
+  n.innerHTML = `<span>${esc(text)}</span>`;
+  n.classList.remove('hidden');
+}
+function closePlayer() {
+  const v = $('playerVideo');
+  v.pause(); v.removeAttribute('src'); v.load();
+  $('playerModal').classList.add('hidden');
+  state.currentRec = null;
+  state._autoFs = false;
+}
+async function requestPreview() {
+  if (!state.currentRec) return;
+  await requestPreviewFor(state.currentRec.id, $('playerPreviewBtn'), true);
+}
+async function requestPreviewFor(id, btn, fromPlayer = false) {
+  try {
+    if (btn) { btn.disabled = true; btn.textContent = '提交中…'; }
+    const body = fromPlayer ? JSON.stringify({ regenerate: true }) : '{}';
+    const r = await api(`/api/recordings/${id}/preview`, { method: 'POST', body });
+    if (r.ready) {
+      if (fromPlayer && state.currentRec && state.currentRec.id === id) {
+        state.currentRec.has_preview = true;
+        state.usePreview = true;
+        applyPlayerSource(state.currentRec, true, '已切换到兼容预览。');
+      }
+      toast('预览已就绪');
+      if (!fromPlayer) loadRecordings();
+      return;
+    }
+    if (!fromPlayer) { toast('已加入转码任务 #' + r.task_id); loadTasks(); return; }
+    showPlayerNotice('正在转码兼容预览（720p H.264），完成后自动播放…', true);
+    const tid = r.task_id;
+    const timer = setInterval(async () => {
+      try {
+        const t = await api('/api/tasks/' + tid);
+        if (t.status === 'done') {
+          clearInterval(timer);
+          if (state.currentRec && state.currentRec.id === id) {
+            state.currentRec.has_preview = true;
+            state.usePreview = true;
+            applyPlayerSource(state.currentRec, true, '兼容预览已生成并切换播放。');
+          }
+          loadRecordings();
+        } else if (t.status === 'failed' || t.status === 'cancelled') {
+          clearInterval(timer);
+          showPlayerNotice('转码失败：' + (t.message || ''), false);
+          if (btn) btn.disabled = false;
+        } else {
+          showPlayerNotice(`转码中：${t.message || t.status}（任务 #${tid}）`, true);
+        }
+      } catch (e) { /* ignore */ }
+    }, 2000);
+  } catch (e) {
+    if (!e.auth) toast(e.message);
+    if (btn) btn.disabled = false;
+    if (state.currentRec) updatePlayerControls(state.currentRec);
+    else if (btn) btn.textContent = '生成兼容预览 (720p H.264)';
+  }
+}
+
+/* ---------- export ---------- */
+function initExportDefaults() {
+  if (!$('exDate').value) $('exDate').value = todayStr(0);
+}
+function setExportPreset(a, b) { $('exStart').value = a; $('exEnd').value = b; }
+async function submitRangeExport() {
+  const date = $('exDate').value;
+  let start = $('exStart').value;
+  let end = $('exEnd').value;
+  if (!date) return toast('请选择日期');
+  if (!start || !end) return toast('请选择开始和结束时间');
+  if (end === '00:00' && start !== '00:00') end = '24:00';
+  try {
+    const r = await api('/api/export/range', { method: 'POST', body: JSON.stringify({ date, start_time: start, end_time: end }) });
+    toast(`已加入导出任务 #${r.task_id}`);
+    switchTab('tasks');
+  } catch (e) { toast(e.message, 4000); }
+}
+
+/* ---------- tasks ---------- */
+['tfType', 'tfStatus', 'tfRange'].forEach(id => $(id).addEventListener('change', () => loadTasks()));
+$('tfQ').addEventListener('input', () => {
+  clearTimeout(state._tfT);
+  state._tfT = setTimeout(() => loadTasks(), 350);
+});
+
+async function loadTasks() {
+  const params = new URLSearchParams();
+  params.set('limit', '100');
+  params.set('type', $('tfType').value);
+  params.set('status', $('tfStatus').value);
+  params.set('range', $('tfRange').value);
+  const q = $('tfQ').value.trim();
+  if (q) params.set('q', q);
+  try {
+    const d = await api('/api/tasks?' + params.toString());
+    state.tasks = d.items || [];
+    renderTasks();
+  } catch (e) { /* ignore */ }
+  loadScanStatus();
+}
+async function loadScanStatus() {
+  try {
+    const sc = await api('/api/scan/status');
+    renderScanCard(sc);
+  } catch (e) { /* ignore */ }
+}
+function renderScanCard(sc) {
+  const s = scanSummary(sc);
+  const badge = $('scanBadge');
+  badge.textContent = sc.running ? '扫描中' : (!sc.enabled ? '未启用' : (sc.last_ok === false ? '最近失败' : '自动扫描中'));
+  badge.className = 'badge ' + (sc.running ? 'blue' : (!sc.enabled ? 'gray' : (sc.last_ok === false ? 'red' : 'green')));
+  $('scanLast').textContent = s.last;
+  $('scanResult').textContent = s.result;
+  $('scanNext').textContent = s.next;
+}
+function taskOps(t) {
+  if (t.status === 'running' || t.status === 'queued') {
+    return `<button class="btn small danger" onclick="cancelTask(${t.id})">取消</button>`;
+  }
+  if (t.status === 'failed') {
+    return `<button class="btn small" onclick="retryTask(${t.id})">重试</button>`;
+  }
+  const rid = t.result && (t.result.recording_id || (t.result.recording_id === 0 ? 0 : null));
+  if (t.status === 'done' && rid) {
+    return `<button class="btn small primary" onclick="openPlayer(${rid})">播放</button>`;
+  }
+  return '';
+}
+function renderTasks() {
+  const rows = state.tasks.map(t => {
+    const st = STATUS_MAP[t.status] || [t.status, 'gray'];
+    const pct = Math.round((t.progress || 0) * 100);
+    return `<tr>
+      <td>#${t.id}</td>
+      <td>${esc(TYPE_NAMES[t.type] || t.type)}</td>
+      <td>${esc(t.title)}</td>
+      <td><span class="badge ${st[1]}">${st[0]}</span></td>
+      <td><div class="progress-cell"><div class="progress" style="flex:1"><div style="width:${pct}%"></div></div><span class="small muted">${pct}%</span></div></td>
+      <td class="msg">${esc(t.message || '')}</td>
+      <td class="small muted">${fmtTs(t.created_at)}</td>
+      <td class="ops">${taskOps(t)}</td>
+    </tr>`;
+  }).join('');
+  $('taskRows').innerHTML = rows || '<tr><td colspan="8" class="muted" style="text-align:center;padding:30px">暂无符合条件的任务</td></tr>';
+  const active = state.tasks.some(t => t.status === 'running' || t.status === 'queued');
+  $('taskBadge').classList.toggle('show', active);
+}
+async function cancelTask(id) {
+  try { const r = await api(`/api/tasks/${id}/cancel`, { method: 'POST', body: '{}' }); toast(r.ok ? '已发送取消请求' : (r.message || '无法取消')); loadTasks(); }
+  catch (e) { toast(e.message); }
+}
+async function retryTask(id) {
+  try { const r = await api(`/api/tasks/${id}/retry`, { method: 'POST', body: '{}' }); toast('已重新加入任务 #' + r.task_id); loadTasks(); }
+  catch (e) { toast(e.message); }
+}
+async function clearFinished() {
+  try { await api('/api/tasks/clear-finished', { method: 'POST', body: '{}' }); toast('已清理'); loadTasks(); }
+  catch (e) { toast(e.message); }
+}
+
+/* ---------- settings ---------- */
+function detectProvider(k) {
+  k = (k || '').trim();
+  if (!k) return '支持 Server酱 Turbo（SCT 开头）、Server酱³（sctp 开头）、Server酱 Max（scx- 开头），按 Key 前缀自动识别。';
+  if (k.startsWith('scx-')) return '已识别：Server酱 Max';
+  if (k.toLowerCase().startsWith('sctp')) return '已识别：Server酱³';
+  return '已识别：Server酱 Turbo';
+}
+$('stSendKey').addEventListener('input', e => { $('sendKeyHint').textContent = detectProvider(e.target.value); });
+
+async function loadSettings() {
+  try {
+    const c = await api('/api/config');
+    $('stUser').value = (c.account && c.account.user) || '';
+    $('stPass').value = '';
+    $('stPass').placeholder = (c.account && c.account.has_password) ? '已设置，留空表示不修改' : '请输入密码';
+    $('stSn').value = c.device_sn || '';
+    $('stPk').value = c.product_key || '';
+    $('stEvEnabled').checked = !!c.events.enabled;
+    $('stEvInterval').value = c.events.interval_min;
+    $('stEvDays').value = c.events.lookback_days;
+    $('stPadB').value = c.events.pad_before;
+    $('stPadA').value = c.events.pad_after;
+    $('stMergeGap').value = c.events.merge_gap;
+    $('stAutoPreview').checked = !!(c.preview && c.preview.auto_event);
+    $('stDirEvents').value = c.dirs.events;
+    $('stDirRec').value = c.dirs.recordings;
+    $('stSpeed').value = String(c.speed || 2);
+    $('stKeepDays').value = (c.retention && c.retention.days) || 0;
+    $('stKeepGB').value = (c.retention && c.retention.max_gb) || 0;
+    const push = c.push || {};
+    $('stSendKey').value = '';
+    $('stSendKey').placeholder = push.has_sendkey ? `已设置（${push.provider || '已配置'}），留空表示不修改` : '请输入 SendKey';
+    $('sendKeyHint').textContent = push.has_sendkey
+      ? `当前已配置：${push.provider || 'Server酱'}（留空保持，输入新 Key 可更换）`
+      : detectProvider('');
+    $('stBaseUrl').value = push.base_url || location.origin;
+    $('stPushRec').checked = push.notify_recording !== false;
+    $('stPushFail').checked = push.notify_failure !== false;
+    $('stPushDisk').checked = push.notify_disk_warning !== false;
+    state.serviceEnabled = !c.service || c.service.enabled !== false;
+    renderServiceCard();
+    state.authEnabled = !!(c.auth && c.auth.enabled);
+    $('stAuthStatus').textContent = state.authEnabled
+      ? '当前状态：已启用平台访问密码（打开平台需先输入密码）。'
+      : '当前状态：未设置密码，任何能访问该地址的人都可以打开平台。建议设置访问密码。';
+    $('stAuthCurRow').classList.toggle('hidden', !state.authEnabled);
+    $('stAuthCur').value = '';
+    $('stAuthNew').value = '';
+    $('stAuthConfirm').value = '';
+    $('envNote').textContent = '账号密码仅保存在服务端的配置文件中（密码以 MD5 存储），无需再改 .env。';
+    $('verService').innerHTML = `<span class="badge blue">v${esc(c.version || '-')}</span>`;
+    const up = c.started_at ? Math.max(0, Math.floor(Date.now() / 1000 - c.started_at)) : 0;
+    $('verUptime').textContent = c.started_at ? fmtUptime(up) : '-';
+    $('verDataDir').textContent = c.data_dir || '-';
+    $('verConfigPath').textContent = c.config_path || ((c.data_dir || '') + '/config.json');
+  } catch (e) { if (!e.auth) toast(e.message); }
+}
+function renderServiceCard() {
+  const on = state.serviceEnabled !== false;
+  const st = $('svcStatus');
+  st.textContent = on ? '运行中' : '已暂停';
+  st.className = 'badge ' + (on ? 'green' : 'orange');
+  $('svcDesc').textContent = on
+    ? '正在按设置自动轮询事件并维护自动保留策略。暂停后不再发起自动任务，手动导出和已有的录像不受影响。'
+    : '后台自动任务已暂停：不会自动扫描事件，也不会执行自动清理。手动导出、录像库播放仍可正常使用。';
+  $('svcBtn').textContent = on ? '暂停后台服务' : '启动后台服务';
+  $('svcBtn').className = 'btn ' + (on ? 'danger' : 'primary');
+}
+async function toggleService() {
+  const next = !(state.serviceEnabled !== false);
+  try {
+    await api('/api/service/state', { method: 'POST', body: JSON.stringify({ enabled: next }) });
+    state.serviceEnabled = next;
+    renderServiceCard();
+    toast(next ? '后台服务已启动' : '后台服务已暂停');
+  } catch (e) { toast(e.message, 4000); }
+}
+async function saveSettings() {
+  const body = {
+    device_sn: $('stSn').value.trim(),
+    product_key: $('stPk').value.trim(),
+    account_user: $('stUser').value.trim(),
+    events: {
+      enabled: $('stEvEnabled').checked,
+      interval_min: Number($('stEvInterval').value || 5),
+      lookback_days: Number($('stEvDays').value || 2),
+      pad_before: Number($('stPadB').value || 0),
+      pad_after: Number($('stPadA').value || 0),
+      merge_gap: Number($('stMergeGap').value || 0),
+    },
+    preview: { auto_event: $('stAutoPreview').checked },
+    retention: {
+      days: Number($('stKeepDays').value || 0),
+      max_gb: Number($('stKeepGB').value || 0),
+    },
+    dirs: { events: $('stDirEvents').value.trim(), recordings: $('stDirRec').value.trim() },
+    speed: Number($('stSpeed').value || 2),
+    push: {
+      sendkey: $('stSendKey').value.trim(),
+      base_url: $('stBaseUrl').value.trim(),
+      notify_recording: $('stPushRec').checked,
+      notify_failure: $('stPushFail').checked,
+      notify_disk_warning: $('stPushDisk').checked,
+    },
+  };
+  const pw = $('stPass').value;
+  if (pw) body.account_password = pw;
+  try {
+    const r = await api('/api/config', { method: 'PUT', body: JSON.stringify(body) });
+    let msg = '设置已保存';
+    if (r && r.push_test) {
+      msg += r.push_test.ok ? '；测试推送已发送，请查看 Server酱 消息' : ('；测试推送失败：' + r.push_test.message);
+    }
+    toast(msg, (r && r.push_test && !r.push_test.ok) ? 7000 : 4200);
+    if (pw) $('stPass').value = '';
+    loadSettings();
+  } catch (e) { if (!e.auth) toast(e.message, 4000); }
+}
+async function sendTestPush() {
+  try {
+    const r = await api('/api/push/test', { method: 'POST', body: '{}' });
+    toast(r.ok ? '测试推送已发送，请查看 Server酱 消息' : ('测试推送失败：' + r.message), r.ok ? 3500 : 6500);
+  } catch (e) { if (!e.auth) toast(e.message, 5000); }
+}
+async function changePassword() {
+  const cur = $('stAuthCur').value;
+  const np = $('stAuthNew').value.trim();
+  const cf = $('stAuthConfirm').value.trim();
+  if (np.length < 4) return toast('新密码至少 4 位', 3500);
+  if (np !== cf) return toast('两次输入的新密码不一致', 3500);
+  try {
+    await api('/api/auth/password', { method: 'POST', body: JSON.stringify({ current_password: cur, new_password: np }) });
+    toast('平台访问密码已更新，其他设备需重新登录', 4200);
+    $('logoutBtn').classList.remove('hidden');
+    loadSettings();
+  } catch (e) { if (!e.auth) toast(e.message, 4000); }
+}
+
+/* ---------- polling ---------- */
+setInterval(() => {
+  if (document.hidden || !state.authed) return;
+  if (state.tab === 'overview') loadOverview();
+  else if (state.tab === 'tasks') loadTasks();
+}, 3000);
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closePlayer(); });
+
+/* init */
+(async function init() {
+  initExportDefaults();
+  const ok = await checkAuth();
+  if (!ok) return;
+  const initialTab = (location.hash || '').replace('#', '');
+  if (['overview', 'library', 'export', 'tasks', 'settings'].includes(initialTab)) switchTab(initialTab);
+  else loadOverview();
+})();

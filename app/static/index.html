@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>神眸录像归档</title>
+  <link rel="icon" type="image/png" href="/static/logo.png?v=1.5.2">
+  <link rel="stylesheet" href="/static/style.css?v=1.5.2">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img class="logo" src="/static/logo.png?v=1.5.2" alt="神眸">
+      <div>
+        <div class="brand-title">神眸录像归档</div>
+        <div class="brand-sub" id="brandSub">本地 NAS 录像服务</div>
+      </div>
+    </div>
+    <nav class="tabs" id="tabs">
+      <button class="tab active" data-tab="overview">概览</button>
+      <button class="tab" data-tab="library">录像库</button>
+      <button class="tab" data-tab="export">手动导出</button>
+      <button class="tab" data-tab="tasks">任务中心 <span class="badge-dot" id="taskBadge"></span></button>
+      <button class="tab" data-tab="settings">设置</button>
+    </nav>
+    <div class="spacer"></div>
+    <button class="btn small hidden" id="logoutBtn" onclick="logout()">退出</button>
+  </header>
+
+  <main class="container">
+    <!-- 概览 -->
+    <section class="page" id="page-overview">
+      <div class="grid stats" id="statsGrid"></div>
+      <div class="grid two">
+        <div class="card">
+          <div class="card-head"><h3>当前任务</h3><span class="muted" id="taskSummary"></span></div>
+          <div id="runningBox"></div>
+          <div class="quick-actions">
+            <button class="btn primary" onclick="scanEvents()">立即扫描事件</button>
+            <button class="btn" onclick="testDevice()">测试设备连接</button>
+          </div>
+          <div id="deviceBox" class="device-box"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3>导出计划</h3></div>
+          <div id="scheduleBox" class="kv"></div>
+          <div class="card-head" style="margin-top:18px"><h3>最近任务</h3></div>
+          <div id="recentTasks" class="mini-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 录像库 -->
+    <section class="page hidden" id="page-library">
+      <div class="toolbar">
+        <div class="segmented" id="kindFilter">
+          <button class="seg active" data-kind="all">全部</button>
+          <button class="seg" data-kind="event">事件片段</button>
+          <button class="seg" data-kind="range">手动时段</button>
+        </div>
+        <div class="filter-drop" id="labelDrop">
+          <button type="button" class="btn small" id="labelBtn" onclick="toggleLabelDrop()">事件类型</button>
+          <div class="filter-pop hidden" id="labelPop">
+            <div class="filter-pop-title">事件类型（可多选）</div>
+            <div id="labelOptions" class="filter-opts"></div>
+            <div class="filter-pop-foot">
+              <button class="btn small" onclick="clearLabels()">清空</button>
+              <button class="btn small primary" onclick="applyLabels()">确定</button>
+            </div>
+          </div>
+        </div>
+        <div class="date-range">
+          <input type="date" id="dateFrom" class="input" title="开始日期">
+          <span class="muted">至</span>
+          <input type="date" id="dateTo" class="input" title="结束日期">
+        </div>
+        <div class="quick-row date-quick">
+          <button class="btn small" onclick="setDateRange('today')">当天</button>
+          <button class="btn small" onclick="setDateRange('7d')">近一周</button>
+          <button class="btn small" onclick="setDateRange('30d')">近一月</button>
+          <button class="btn small" onclick="setDateRange('all')">全部</button>
+        </div>
+        <div class="spacer"></div>
+        <button class="btn primary" onclick="loadRecordings(1)">查询</button>
+      </div>
+      <div class="grid library" id="recGrid"></div>
+      <div id="recEmpty" class="empty hidden">暂无录像</div>
+      <div class="pager" id="recPager"></div>
+    </section>
+
+    <!-- 手动导出 -->
+    <section class="page hidden" id="page-export">
+      <div class="grid two">
+        <div class="card">
+          <h3>手动选择时段导出</h3>
+          <p class="muted">从摄像头 TF 卡回放指定日期、指定时间段的录像，保存为手动时段片段。</p>
+          <div class="form-row"><label>日期</label><input type="date" id="exDate" class="input"></div>
+          <div class="form-row"><label>开始时间</label><input type="time" id="exStart" class="input" value="00:00"></div>
+          <div class="form-row"><label>结束时间</label><input type="time" id="exEnd" class="input" value="23:59"></div>
+          <div class="quick-row">
+            <button class="btn small" onclick="setExportPreset('00:00','12:00')">上午</button>
+            <button class="btn small" onclick="setExportPreset('12:00','23:59')">下午</button>
+          </div>
+          <button class="btn primary wide" onclick="submitRangeExport()">开始导出</button>
+          <p class="hint">提示：16GB TF 卡约只能保留最近 16 小时录像，超出保留范围的时段可能无法拉取或只有部分内容。2 倍速下载约需录像时长的一半。</p>
+        </div>
+        <div class="card">
+          <h3>导出说明</h3>
+          <ul class="tips">
+            <li>事件片段自动保存在 <code>events/</code>，手动时段保存在 <code>recordings/</code>，目录分开。</li>
+            <li>同一时间窗内的多个事件会合并为一次下载，避免重复拉流；新事件让时间窗变长时，会自动替换旧的较短片段。</li>
+            <li>下载任务串行执行，可在“任务中心”查看进度、筛选或重试。</li>
+            <li>原始文件为 HEVC(H.265)。若浏览器无法直接播放，可在播放器中点“生成兼容预览”转 720p H.264，或在设置中开启自动生成预览。</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- 任务中心 -->
+    <section class="page hidden" id="page-tasks">
+      <div class="card scan-card" style="margin-bottom:16px">
+        <div class="card-head"><h3>事件自动扫描</h3><span id="scanBadge" class="badge gray">-</span></div>
+        <div class="kv scan-kv">
+          <div class="k">最近扫描</div><div id="scanLast">-</div>
+          <div class="k">扫描结果</div><div id="scanResult">-</div>
+          <div class="k">下次扫描</div><div id="scanNext">-</div>
+        </div>
+        <div class="quick-row" style="margin-top:12px">
+          <button class="btn primary small" onclick="scanEvents()">立即扫描事件</button>
+        </div>
+      </div>
+      <div class="toolbar">
+        <h3 style="margin:0">任务列表</h3>
+        <select id="tfType" class="input small-sel">
+          <option value="all">全部类型</option>
+          <option value="event">事件下载</option>
+          <option value="range">手动导出</option>
+          <option value="preview">转码预览</option>
+        </select>
+        <select id="tfStatus" class="input small-sel">
+          <option value="all">全部状态</option>
+          <option value="queued">等待中</option>
+          <option value="running">进行中</option>
+          <option value="done">已完成</option>
+          <option value="failed">失败</option>
+          <option value="cancelled">已取消</option>
+        </select>
+        <select id="tfRange" class="input small-sel">
+          <option value="all">全部时间</option>
+          <option value="today">今天</option>
+          <option value="3d">近 3 天</option>
+          <option value="7d">近 7 天</option>
+          <option value="30d">近 30 天</option>
+        </select>
+        <input id="tfQ" class="input" placeholder="搜索任务 / 信息">
+        <div class="spacer"></div>
+        <button class="btn small" onclick="loadTasks()">刷新</button>
+        <button class="btn small" onclick="clearFinished()">清理已完成</button>
+      </div>
+      <div class="card table-wrap">
+        <table class="table">
+          <thead><tr><th>ID</th><th>类型</th><th>任务</th><th>状态</th><th style="width:170px">进度</th><th>信息</th><th>创建时间</th><th>操作</th></tr></thead>
+          <tbody id="taskRows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 设置 -->
+    <section class="page hidden" id="page-settings">
+      <div class="card" style="margin-bottom:16px">
+        <div class="card-head" style="margin-bottom:6px">
+          <h3 style="margin:0">后台服务</h3>
+          <span id="svcStatus" class="badge gray">-</span>
+        </div>
+        <p class="muted" id="svcDesc" style="margin:0 0 12px"></p>
+        <button class="btn" id="svcBtn" onclick="toggleService()">-</button>
+      </div>
+      <div class="grid two">
+        <div class="stack">
+          <div class="card">
+            <h3>账号与设备</h3>
+            <div class="form-row"><label>神眸账号（手机号）</label><input id="stUser" class="input" autocomplete="off" placeholder="请输入神眸 App 登录手机号"></div>
+            <div class="form-row"><label>密码</label><input id="stPass" type="password" class="input" placeholder="留空表示不修改" autocomplete="new-password"></div>
+            <div class="form-row"><label>设备序列号 SN</label><input id="stSn" class="input" placeholder="测试连接后自动获取，也可留空"></div>
+            <div class="form-row"><label>ProductKey</label><input id="stPk" class="input" placeholder="测试连接后自动获取，也可留空"></div>
+            <p class="hint" id="envNote"></p>
+            <button class="btn" onclick="testDevice(true)">测试连接</button>
+          </div>
+          <div class="card">
+            <h3>平台访问密码</h3>
+            <p class="hint" id="stAuthStatus" style="margin-top:0"></p>
+            <div class="form-row" id="stAuthCurRow"><label>当前密码</label><input id="stAuthCur" type="password" class="input" autocomplete="current-password"></div>
+            <div class="form-row"><label>新密码</label><input id="stAuthNew" type="password" class="input" placeholder="至少 4 位" autocomplete="new-password"></div>
+            <div class="form-row"><label>确认新密码</label><input id="stAuthConfirm" type="password" class="input" autocomplete="new-password"></div>
+            <button class="btn" onclick="changePassword()">设置 / 修改密码</button>
+            <p class="hint">设置后打开平台需先输入密码才能查看录像；忘记密码可在 NAS 上删除 <code>data/config.json</code> 中的 <code>auth</code> 字段后重启容器。</p>
+          </div>
+        </div>
+        <div class="card">
+          <h3>事件自动导出</h3>
+          <div class="form-row"><label>启用自动轮询</label><input type="checkbox" id="stEvEnabled"></div>
+          <div class="form-row"><label>轮询间隔（分钟）</label><input type="number" id="stEvInterval" min="1" class="input"></div>
+          <div class="form-row"><label>回看天数</label><input type="number" id="stEvDays" min="1" max="14" class="input"></div>
+          <div class="form-row"><label>片段前/后余量（秒）</label>
+            <div class="inline"><input type="number" id="stPadB" min="0" class="input small-input"><input type="number" id="stPadA" min="0" class="input small-input"></div>
+          </div>
+          <div class="form-row"><label>合并间隔（秒）</label><input type="number" id="stMergeGap" min="0" class="input"></div>
+          <div class="form-row"><label>事件片段自动转预览</label><input type="checkbox" id="stAutoPreview"></div>
+          <div class="divider"></div>
+          <h3>存储与下载</h3>
+          <div class="form-row"><label>事件片段目录</label><input id="stDirEvents" class="input"></div>
+          <div class="form-row"><label>录像目录</label><input id="stDirRec" class="input"></div>
+          <div class="form-row"><label>VOD 倍速</label>
+            <select id="stSpeed" class="input"><option value="1">1x</option><option value="2">2x</option></select>
+          </div>
+          <div class="form-row"><label>保留天数（0 不限）</label><input type="number" id="stKeepDays" min="0" class="input" placeholder="如 30"></div>
+          <div class="form-row"><label>空间上限 GB（0 不限）</label><input type="number" id="stKeepGB" min="0" step="1" class="input" placeholder="如 100"></div>
+          <p class="hint">超过保留天数或总占用超过上限时，自动删除最旧录像（含缩略图与预览），任一条件触发即执行。</p>
+        </div>
+      </div>
+      <div class="grid two" style="margin-top:16px">
+        <div class="card">
+          <h3>消息推送（Server酱）</h3>
+          <div class="form-row"><label>SendKey</label><input id="stSendKey" class="input" autocomplete="off" placeholder="请输入 SendKey"></div>
+          <p class="hint" id="sendKeyHint">支持 Server酱 Turbo（SCT 开头）、Server酱³（sctp 开头）、Server酱 Max（scx- 开头），按 Key 前缀自动识别。</p>
+          <div class="form-row"><label>网页访问地址</label><input id="stBaseUrl" class="input" placeholder="http://NAS_IP:8080"></div>
+          <p class="hint">推送里的“打开网页”链接使用该地址，需填手机能访问的地址（如 http://NAS_IP:8080 或你的反向代理域名）。</p>
+          <div class="form-row"><label>新增录像时推送</label><input type="checkbox" id="stPushRec"></div>
+          <div class="form-row"><label>任务失败时推送</label><input type="checkbox" id="stPushFail"></div>
+          <div class="form-row"><label>磁盘告警推送</label><input type="checkbox" id="stPushDisk"></div>
+          <div class="quick-row" style="margin-top:4px">
+            <button class="btn" onclick="sendTestPush()">发送测试推送</button>
+          </div>
+          <p class="hint">保存设置后，如果 SendKey 或访问地址有变化，会自动推送一条测试消息。</p>
+        </div>
+        <div class="card">
+          <h3>版本与系统信息</h3>
+          <div class="kv">
+            <div class="k">服务版本</div><div id="verService"><span class="badge blue">-</span></div>
+            <div class="k">运行时长</div><div id="verUptime">-</div>
+            <div class="k">数据目录</div><div id="verDataDir" style="word-break:break-all">-</div>
+            <div class="k">配置文件</div><div id="verConfigPath" style="word-break:break-all">-</div>
+          </div>
+        </div>
+      </div>
+      <div style="margin-top:16px"><button class="btn primary" onclick="saveSettings()">保存设置</button></div>
+    </section>
+  </main>
+
+  <!-- 播放器弹窗 -->
+  <div class="modal hidden" id="playerModal">
+    <div class="modal-backdrop" onclick="closePlayer()"></div>
+    <div class="modal-body">
+      <div class="modal-head">
+        <div><div id="playerTitle" class="modal-title"></div><div id="playerMeta" class="muted small"></div></div>
+        <button class="btn small" onclick="closePlayer()">关闭</button>
+      </div>
+      <video id="playerVideo" controls playsinline preload="metadata"></video>
+      <div id="playerNotice" class="notice hidden"></div>
+      <div class="modal-actions">
+        <a id="playerDownload" class="btn small" href="#" download>下载原文件</a>
+        <button class="btn small hidden" id="playerSourceToggle" onclick="togglePlayerSource()">播放兼容预览</button>
+        <button class="btn small" id="playerPreviewBtn" onclick="requestPreview()">生成兼容预览 (720p H.264)</button>
+        <button class="btn small danger hidden" id="playerDeletePreviewBtn" onclick="deletePreview()">删除预览</button>
+        <select id="playerSpeed" class="input small-sel" title="播放倍速" onchange="applyPlayerSpeed()">
+          <option value="0.5">0.5x</option><option value="0.75">0.75x</option>
+          <option value="1" selected>1x</option><option value="1.25">1.25x</option>
+          <option value="1.5">1.5x</option><option value="2">2x</option>
+          <option value="2.5">2.5x</option><option value="3">3x</option>
+        </select>
+        <div class="spacer"></div>
+        <button class="btn small" id="playerPrevBtn" onclick="stepPlayer(-1)">上一段</button>
+        <button class="btn small" id="playerNextBtn" onclick="stepPlayer(1)">下一段</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 平台访问密码登录 -->
+  <div id="loginOverlay" class="login-overlay hidden">
+    <div class="login-card">
+      <img class="logo" src="/static/logo.png?v=1.5.2" alt="神眸">
+      <h2>神眸录像归档</h2>
+      <p class="muted small">请输入平台访问密码</p>
+      <input id="loginPass" type="password" class="input login-input" placeholder="平台访问密码" autocomplete="current-password"
+             onkeydown="if(event.key==='Enter')submitLogin()">
+      <div id="loginError" class="login-error hidden"></div>
+      <button class="btn primary wide" onclick="submitLogin()">进入平台</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/static/app.js?v=1.5.2"></script>
+</body>
+</html>
