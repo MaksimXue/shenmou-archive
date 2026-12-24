@@ -15,6 +15,8 @@ const state = {
   taskPage: 1,
   taskPageSize: 20,
   taskTotal: 0,
+  shareToken: '',
+  shareItems: [],
   authed: true,
   serviceEnabled: true,
   authEnabled: false,
@@ -169,6 +171,7 @@ function switchTab(tab) {
   document.querySelectorAll('.page').forEach(p => p.classList.toggle('hidden', p.id !== 'page-' + tab));
   if (tab === 'overview') loadOverview();
   if (tab === 'library') loadRecordings();
+  if (tab === 'timeline') loadTimeline();
   if (tab === 'tasks') loadTasks();
   if (tab === 'settings') loadSettings();
 }
@@ -256,6 +259,28 @@ function renderOverview(d) {
   $('deviceBox').innerHTML = dev
     ? `<span class="badge green">设备信息</span> ${esc(dev.devModel || '')} · ${esc(dev.deviceName || '')} · 固件 ${esc(dev.firmwareVersion || '-')}`
     : (d.account_configured ? '<span class="muted">点击“测试设备连接”获取设备信息</span>' : '<span style="color:#b45309">尚未配置神眸账号：请到“设置 → 账号与设备”填写手机号和密码并保存。</span>');
+  renderReconcileBox(d.reconcile);
+}
+function renderReconcileBox(rc) {
+  const box = $('reconcileBox');
+  if (!rc || (!rc.missing && !rc.orphans)) { box.classList.add('hidden'); return; }
+  box.classList.remove('hidden');
+  const parts = [];
+  if (rc.missing) parts.push(`<strong>${rc.missing}</strong> 条录像文件丢失`);
+  if (rc.orphans) parts.push(`<strong>${rc.orphans}</strong> 个未登记文件（${fmtBytes(rc.orphan_bytes)}）`);
+  box.innerHTML = `<span>启动对账发现：${parts.join('，')}</span><div class="spacer"></div>
+    ${rc.missing ? '<button class="btn small" onclick="reconcileRemoveMissing()">清理丢失记录</button>' : ''}
+    ${rc.orphans ? '<button class="btn small" onclick="reconcileCleanOrphans()">清理未登记文件</button>' : ''}`;
+}
+async function reconcileRemoveMissing() {
+  if (!confirm('确定删除这些文件已丢失的录像记录吗？对应事件窗口会被标记，避免重复下载。')) return;
+  try { const r = await api('/api/reconcile/remove-missing', { method: 'POST', body: '{}' }); toast(`已清理 ${r.removed} 条记录`); loadOverview(); loadRecordings(); }
+  catch (e) { toast(e.message); }
+}
+async function reconcileCleanOrphans() {
+  if (!confirm('确定删除磁盘上未登记在数据库中的文件吗？请确认这些文件不再需要。')) return;
+  try { const r = await api('/api/reconcile/clean-orphans', { method: 'POST', body: '{}' }); toast(`已清理 ${r.removed} 个文件，释放 ${fmtBytes(r.freed)}`); loadOverview(); }
+  catch (e) { toast(e.message); }
 }
 async function scanEvents() {
   try {
@@ -384,17 +409,23 @@ async function loadRecordings(page) {
       const kindBadge = r.kind === 'event' ? '<span class="badge blue">事件片段</span>' : (r.kind === 'full' ? '<span class="badge purple">全天录像</span>' : '<span class="badge orange">手动时段</span>');
       const labels = (r.labels || []).map(l => `<span class="badge gray">${esc(l)}</span>`).join('');
       const partialBadge = r.partial ? '<span class="badge orange">部分</span>' : '';
+      const lockBadge = r.locked ? '<span class="badge blue">已锁定</span>' : '';
+      const missingBadge = r.missing || !r.existing ? '<span class="badge red">文件丢失</span>' : '';
+      const noteLine = r.note ? `<div class="muted small" style="margin-top:4px">备注：${esc(r.note)}</div>` : '';
       const thumb = r.thumb_url ? `<img src="${r.thumb_url}" loading="lazy" alt="">` : `<span>${r.kind === 'event' ? '事件片段' : '录像'}</span>`;
       return `<div class="rec-card">
         <div class="rec-thumb" onclick="openPlayer(${r.id})">${thumb}<div class="play-hint"><span>点击播放</span></div></div>
         <div class="rec-body">
           <div class="rec-title" title="${esc(r.title)}">${esc(recDisplayName(r))}</div>
-          <div class="rec-meta">${kindBadge}${labels}${partialBadge}</div>
+          <div class="rec-meta">${kindBadge}${labels}${partialBadge}${lockBadge}${missingBadge}</div>
           <div class="rec-meta"><span>${fmtDur(r.duration)}</span><span>·</span><span>${fmtBytes(r.size)}</span>${r.width ? `<span>·</span><span>${r.width}×${r.height}</span>` : ''}${r.has_preview ? '<span class="badge green">已转码预览</span>' : ''}</div>
+          ${noteLine}
           <div class="rec-actions">
             <button class="btn small primary" onclick="openPlayer(${r.id})">播放</button>
             <a class="btn small" href="${r.download_url}" download>下载</a>
             ${r.has_preview ? '' : `<button class="btn small" onclick="requestPreviewFor(${r.id}, this)">转码预览</button>`}
+            <button class="btn small" onclick="toggleLock(${r.id})">${r.locked ? '取消锁定' : '锁定'}</button>
+            <button class="btn small" onclick="editNote(${r.id})">备注</button>
             <button class="btn small danger" onclick="deleteRecording(${r.id})">删除</button>
           </div>
         </div>
@@ -432,12 +463,171 @@ async function deleteRecording(id) {
   try { await api('/api/recordings/' + id, { method: 'DELETE' }); toast('已删除'); loadRecordings(); if (state.tab === 'overview') loadOverview(); }
   catch (e) { toast(e.message); }
 }
+async function toggleLock(id) {
+  const rec = state.currentRec && state.currentRec.id === id ? state.currentRec : null;
+  const next = rec ? !rec.locked : true;
+  try {
+    await api('/api/recordings/' + id + '/meta', { method: 'PUT', body: JSON.stringify({ locked: next }) });
+    if (rec) { rec.locked = next; updatePlayerControls(rec); }
+    toast(next ? '已锁定，自动保留不会删除' : '已取消锁定');
+    loadRecordings();
+  } catch (e) { toast(e.message); }
+}
+async function editNote(id) {
+  const rec = state.currentRec && state.currentRec.id === id ? state.currentRec : null;
+  let cur = '';
+  if (rec) cur = rec.note || '';
+  else {
+    try { const d = await api('/api/recordings/' + id); cur = d.note || ''; } catch (e) { toast(e.message); return; }
+  }
+  const val = prompt('备注（留空清除，最多 500 字）', cur);
+  if (val === null) return;
+  try {
+    await api('/api/recordings/' + id + '/meta', { method: 'PUT', body: JSON.stringify({ note: val.trim() }) });
+    if (rec) rec.note = val.trim();
+    toast('备注已保存');
+    loadRecordings();
+  } catch (e) { toast(e.message); }
+}
+function togglePlayerLock() { if (state.currentRec) toggleLock(state.currentRec.id); }
+function editPlayerNote() { if (state.currentRec) editNote(state.currentRec.id); }
+
+/* ---------- read-only share ---------- */
+async function createShareLink(body) {
+  try {
+    const r = await api('/api/share/create', { method: 'POST', body: JSON.stringify(body) });
+    prompt(`只读分享链接（有效期 ${r.days} 天，无需平台密码）：`, r.url);
+  } catch (e) { toast(e.message); }
+}
+function shareRecording() {
+  if (!state.currentRec) return;
+  createShareLink({ scope: 'recording', rid: state.currentRec.id, days: 7 });
+}
+function shareCurrentFilter() {
+  const body = {
+    scope: 'library', days: 7,
+    date_from: $('dateFrom').value || null,
+    date_to: $('dateTo').value || null,
+    kind: state.kind === 'all' ? null : state.kind,
+    labels: state.labels.length ? state.labels.join(',') : null,
+  };
+  createShareLink(body);
+}
+function enterShareMode(token) {
+  state.shareToken = token;
+  state.authed = true;
+  document.querySelector('.topbar').classList.add('hidden');
+  document.querySelectorAll('.page').forEach(p => p.classList.add('hidden'));
+  $('page-share').classList.remove('hidden');
+  $('logoutBtn').classList.add('hidden');
+  loadShare();
+}
+async function loadShare() {
+  const q = encodeURIComponent(state.shareToken);
+  try {
+    const d = await api('/api/share/data?share=' + q);
+    state.shareItems = d.items || [];
+    $('shareSub').textContent = '只读访问 · 有效期至 ' + fmtTs(d.expires);
+    const grid = $('shareGrid');
+    if (!state.shareItems.length) { grid.innerHTML = ''; $('shareEmpty').classList.remove('hidden'); return; }
+    $('shareEmpty').classList.add('hidden');
+    grid.innerHTML = state.shareItems.map(r => {
+      const labels = (r.labels || []).map(l => `<span class="badge gray">${esc(l)}</span>`).join('');
+      const thumb = r.share_thumb_url ? `<img src="${r.share_thumb_url}" loading="lazy" alt="">` : '<span>录像</span>';
+      return `<div class="rec-card">
+        <div class="rec-thumb" onclick="openPlayer(${r.id})">${thumb}<div class="play-hint"><span>点击播放</span></div></div>
+        <div class="rec-body">
+          <div class="rec-title" title="${esc(r.title)}">${esc(recDisplayName(r))}</div>
+          <div class="rec-meta">${r.kind === 'event' ? '<span class="badge blue">事件片段</span>' : '<span class="badge orange">手动时段</span>'}${labels}</div>
+          <div class="rec-meta"><span>${fmtDur(r.duration)}</span><span>·</span><span>${fmtBytes(r.size)}</span>${r.note ? `<span>· ${esc(r.note)}</span>` : ''}</div>
+          <div class="rec-actions">
+            <button class="btn small primary" onclick="openPlayer(${r.id})">播放</button>
+            <a class="btn small" href="${r.share_download_url}" download>下载</a>
+          </div>
+        </div>
+      </div>`;
+    }).join('');
+  } catch (e) {
+    $('shareEmpty').textContent = e.message || '分享链接无效或已过期';
+    $('shareEmpty').classList.remove('hidden');
+  }
+}
+
+/* ---------- timeline ---------- */
+function setTimelineToday() { $('tlDate').value = todayStr(0); loadTimeline(); }
+function shiftTimeline(delta) {
+  const cur = $('tlDate').value || todayStr(0);
+  const d = new Date(cur + 'T00:00:00');
+  d.setDate(d.getDate() + delta);
+  const p = n => String(n).padStart(2, '0');
+  $('tlDate').value = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  loadTimeline();
+}
+async function loadTimeline() {
+  const date = $('tlDate').value || todayStr(0);
+  $('tlDate').value = date;
+  try {
+    const [days, data] = await Promise.all([
+      api('/api/events/days'),
+      api('/api/timeline?date=' + encodeURIComponent(date)),
+    ]);
+    renderTimelineDays(days.days || [], date);
+    renderTimeline(data.items || []);
+  } catch (e) { if (!e.auth) toast(e.message); }
+}
+function renderTimelineDays(days, active) {
+  const byDate = {};
+  (days || []).forEach(x => { byDate[x.date] = x.count; });
+  if (!Object.keys(byDate).length) {
+    for (let i = 0; i < 14; i++) byDate[todayStr(-i)] = 0;
+  }
+  const keys = Object.keys(byDate).sort().reverse().slice(0, 60);
+  if (keys.indexOf(active) < 0) keys.unshift(active);
+  $('tlDays').innerHTML = keys.map(d => {
+    const dt = new Date(d + 'T00:00:00');
+    const wd = ['日', '一', '二', '三', '四', '五', '六'][dt.getDay()];
+    return `<div class="cal-day ${d === active ? 'active' : ''}" onclick="pickTimelineDate('${d}')">
+      <div class="d">${dt.getMonth() + 1}/${dt.getDate()} 周${wd}</div>
+      <div class="n">${byDate[d] || 0} 事件</div>
+    </div>`;
+  }).join('');
+}
+function pickTimelineDate(d) { $('tlDate').value = d; loadTimeline(); }
+function renderTimeline(items) {
+  $('tlSummary').textContent = `共 ${items.length} 条`;
+  const box = $('tlList');
+  if (!items.length) { box.innerHTML = ''; $('tlEmpty').classList.remove('hidden'); return; }
+  $('tlEmpty').classList.add('hidden');
+  box.innerHTML = items.map(it => {
+    const time = it.start_ts ? fmtClock(it.start_ts) : esc(String(it.time || '').slice(11, 19) || '-');
+    const dur = it.start_ts && it.end_ts ? fmtDur(it.end_ts - it.start_ts) : '';
+    const shot = it.snapshot
+      ? `<img class="tl-shot" src="${esc(it.snapshot)}" loading="lazy" alt="">`
+      : '<div class="tl-shot-ph">无抓拍</div>';
+    const tag = it.type === 'range' ? '<span class="badge orange">手动时段</span>' : `<span class="badge gray">${esc(it.label || '事件')}</span>`;
+    return `<div class="timeline-item ${it.type === 'range' ? 'range' : ''}">
+      ${shot}
+      <div class="tl-info">
+        <div class="tl-time">${time} ${tag}</div>
+        <div class="tl-desc">${esc(it.title || it.label || '')}${dur ? ' · ' + dur : ''}</div>
+      </div>
+      ${it.recording_id ? `<button class="btn small primary" onclick="openPlayer(${it.recording_id})">播放</button>` : '<span class="muted small">未归档</span>'}
+    </div>`;
+  }).join('');
+}
 
 /* ---------- player ---------- */
 async function openPlayer(id) {
   try {
-    const rec = await api('/api/recordings/' + id);
-    if (!state.recIds || state.recIds.indexOf(rec.id) < 0) {
+    let rec;
+    if (state.shareToken) {
+      rec = (state.shareItems || []).find(x => x.id === id);
+      if (!rec) return toast('该录像不在分享范围内');
+      state.recIds = state.shareItems.map(x => x.id);
+    } else {
+      rec = await api('/api/recordings/' + id);
+    }
+    if (!state.shareToken && (!state.recIds || state.recIds.indexOf(rec.id) < 0)) {
       try {
         const p = libraryParams(500);
         const d = await api('/api/recordings?' + p.toString());
@@ -449,7 +639,7 @@ async function openPlayer(id) {
     state.previewTaskId = null;
     $('playerTitle').textContent = rec.title;
     $('playerMeta').textContent = `${rec.date} ${fmtClock(rec.start_ts)}-${fmtClock(rec.end_ts)} · ${fmtDur(rec.duration)} · ${fmtBytes(rec.size)}${rec.width ? ` · ${rec.width}×${rec.height} HEVC` : ''}`;
-    $('playerDownload').href = rec.download_url;
+    $('playerDownload').href = state.shareToken ? rec.share_download_url : rec.download_url;
     $('playerDownload').setAttribute('download', '');
     $('playerNotice').classList.add('hidden');
     $('playerModal').classList.remove('hidden');
@@ -463,7 +653,10 @@ function applyPlayerSource(rec, usePreview, notice) {
   video.onerror = () => showPlayerNotice(rec.has_preview
     ? '当前视频无法播放，可点“切换”尝试另一个版本。'
     : '当前浏览器可能不支持 HEVC(H.265) 直接播放。可点“生成兼容预览”转 720p H.264 后再播放（需等待转码）。');
-  video.src = (usePreview && rec.has_preview ? rec.preview_url : rec.stream_url) + '?t=' + Date.now();
+  const base = usePreview && rec.has_preview
+    ? (state.shareToken ? rec.share_preview_url : rec.preview_url)
+    : (state.shareToken ? rec.share_stream_url : rec.stream_url);
+  video.src = base + '?t=' + Date.now();
   video.load();
   updatePlayerControls(rec);
   if (notice) showPlayerNotice(notice, true);
@@ -472,6 +665,27 @@ function updatePlayerControls(rec) {
   const btn = $('playerPreviewBtn');
   const del = $('playerDeletePreviewBtn');
   const toggle = $('playerSourceToggle');
+  const share = !!state.shareToken;
+  ['playerPreviewBtn', 'playerDeletePreviewBtn', 'playerLockBtn', 'playerNoteBtn', 'playerShareBtn'].forEach(id => {
+    $(id).classList.toggle('hidden', share);
+  });
+  if (share) {
+    $('playerLockBtn').classList.add('hidden');
+    $('playerNoteBtn').classList.add('hidden');
+    $('playerShareBtn').classList.add('hidden');
+    if (rec.has_preview) {
+      toggle.classList.remove('hidden');
+      toggle.disabled = false;
+      toggle.textContent = state.usePreview ? '播放原文件' : '播放兼容预览';
+    } else toggle.classList.add('hidden');
+    const idx = state.recIds.indexOf(rec.id);
+    $('playerPrevBtn').disabled = idx <= 0;
+    $('playerNextBtn').disabled = idx < 0 || idx >= state.recIds.length - 1;
+    btn.textContent = rec.has_preview ? '重新生成兼容预览 (720p H.264)' : '生成兼容预览 (720p H.264)';
+    btn.disabled = false;
+    return;
+  }
+  $('playerLockBtn').textContent = rec.locked ? '取消锁定' : '锁定';
   btn.textContent = rec.has_preview ? '重新生成兼容预览 (720p H.264)' : '生成兼容预览 (720p H.264)';
   btn.disabled = false;
   del.disabled = !rec.has_preview;
@@ -747,6 +961,7 @@ async function loadSettings() {
     $('stPadA').value = c.events.pad_after;
     $('stMergeGap').value = c.events.merge_gap;
     $('stAutoPreview').checked = !!(c.preview && c.preview.auto_event);
+    $('stAutoRetry').value = (c.retry && c.retry.max_auto) || 0;
     $('stDirEvents').value = c.dirs.events;
     $('stDirRec').value = c.dirs.recordings;
     $('stSpeed').value = String(c.speed || 2);
@@ -814,6 +1029,7 @@ async function saveSettings() {
       merge_gap: Number($('stMergeGap').value || 0),
     },
     preview: { auto_event: $('stAutoPreview').checked },
+    retry: { max_auto: Number($('stAutoRetry').value || 0) },
     retention: {
       days: Number($('stKeepDays').value || 0),
       max_gb: Number($('stKeepGB').value || 0),
@@ -863,7 +1079,7 @@ async function changePassword() {
 
 /* ---------- polling ---------- */
 setInterval(() => {
-  if (document.hidden || !state.authed) return;
+  if (state.shareToken || document.hidden || !state.authed) return;
   if (state.tab === 'overview') loadOverview();
   else if (state.tab === 'tasks') loadTasks();
 }, 3000);
@@ -871,11 +1087,13 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') closePlayer(
 
 /* init */
 (async function init() {
+  const m = location.pathname.match(/^\/share\/([^/]+)$/);
+  if (m) { enterShareMode(decodeURIComponent(m[1])); return; }
   initLibraryDefaults();
   initExportDefaults();
   const ok = await checkAuth();
   if (!ok) return;
   const initialTab = (location.hash || '').replace('#', '');
-  if (['overview', 'library', 'tasks', 'settings'].includes(initialTab)) switchTab(initialTab);
+  if (['overview', 'library', 'timeline', 'tasks', 'settings'].includes(initialTab)) switchTab(initialTab);
   else loadOverview();
 })();

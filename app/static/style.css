@@ -241,3 +241,26 @@ code { background: #eef2f8; padding: 1px 6px; border-radius: 4px; font-size: 12p
 .pager .input { min-width: 76px; }
 .modal-actions .spacer { flex: 1; }
 .login-card .logo { width: 64px; height: 64px; display: block; margin: 0 auto 12px; }
+
+/* reconciliation notice */
+.reconcile-box { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; padding: 10px 14px; background: #fffbeb; border: 1px solid #fde68a; border-radius: 10px; font-size: 13px; color: #92400e; }
+.reconcile-box .spacer { flex: 1; }
+
+/* timeline */
+.calendar-strip { display: flex; gap: 8px; overflow-x: auto; padding: 4px 2px 12px; margin-bottom: 12px; }
+.cal-day { flex: 0 0 auto; min-width: 74px; padding: 8px 6px; border: 1px solid var(--border); border-radius: 10px; background: #fff; text-align: center; cursor: pointer; transition: .15s; }
+.cal-day:hover { border-color: #93c5fd; }
+.cal-day.active { border-color: var(--primary); background: #eff6ff; color: var(--primary); }
+.cal-day .d { font-size: 12px; font-weight: 600; }
+.cal-day .n { font-size: 11px; color: var(--muted); margin-top: 2px; }
+.timeline-list { position: relative; padding-left: 22px; }
+.timeline-list:before { content: ''; position: absolute; left: 7px; top: 8px; bottom: 8px; width: 2px; background: var(--border); }
+.timeline-item { position: relative; display: flex; align-items: center; gap: 14px; margin-bottom: 10px; padding: 10px 14px; background: #fff; border: 1px solid var(--border); border-radius: 10px; }
+.timeline-item:before { content: ''; position: absolute; left: -19px; top: 20px; width: 10px; height: 10px; border-radius: 50%; background: var(--primary); border: 2px solid #fff; box-shadow: 0 0 0 1px var(--primary); }
+.timeline-item.range:before { background: #f59e0b; box-shadow: 0 0 0 1px #f59e0b; }
+.tl-shot { width: 86px; height: 52px; border-radius: 6px; object-fit: cover; background: #eef2f8; flex: none; }
+.tl-shot-ph { width: 86px; height: 52px; border-radius: 6px; background: #eef2f8; color: var(--muted); font-size: 11px; display: flex; align-items: center; justify-content: center; flex: none; }
+.tl-info { flex: 1; min-width: 0; }
+.tl-time { font-weight: 600; font-size: 14px; }
+.tl-desc { color: var(--muted); font-size: 12px; margin-top: 3px; }
+.share-topbar { position: static; }

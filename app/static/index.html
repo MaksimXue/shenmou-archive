@@ -4,13 +4,13 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>神眸录像归档</title>
-  <link rel="icon" type="image/png" href="/static/logo.png?v=1.5.3">
-  <link rel="stylesheet" href="/static/style.css?v=1.5.3">
+  <link rel="icon" type="image/png" href="/static/logo.png?v=1.6.0">
+  <link rel="stylesheet" href="/static/style.css?v=1.6.0">
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <img class="logo" src="/static/logo.png?v=1.5.3" alt="神眸">
+      <img class="logo" src="/static/logo.png?v=1.6.0" alt="神眸">
       <div>
         <div class="brand-title">神眸录像归档</div>
         <div class="brand-sub" id="brandSub">本地 NAS 录像服务</div>
@@ -19,6 +19,7 @@
     <nav class="tabs" id="tabs">
       <button class="tab active" data-tab="overview">概览</button>
       <button class="tab" data-tab="library">录像库</button>
+      <button class="tab" data-tab="timeline">时间轴</button>
       <button class="tab" data-tab="tasks">任务中心 <span class="badge-dot" id="taskBadge"></span></button>
       <button class="tab" data-tab="settings">设置</button>
     </nav>
@@ -30,6 +31,7 @@
     <!-- 概览 -->
     <section class="page" id="page-overview">
       <div class="grid stats" id="statsGrid"></div>
+      <div id="reconcileBox" class="reconcile-box hidden"></div>
       <div class="grid two">
         <div class="stack">
           <div class="card">
@@ -94,10 +96,27 @@
           <button class="btn small" onclick="setDateRange('30d')">近一月</button>
           <button class="btn small" onclick="setDateRange('all')">全部</button>
         </div>
+        <div class="spacer"></div>
+        <button class="btn small" onclick="shareCurrentFilter()">分享当前筛选</button>
       </div>
       <div class="grid library" id="recGrid"></div>
       <div id="recEmpty" class="empty hidden">暂无录像</div>
       <div class="pager" id="recPager"></div>
+    </section>
+
+    <!-- 时间轴 -->
+    <section class="page hidden" id="page-timeline">
+      <div class="toolbar">
+        <button class="btn small" onclick="shiftTimeline(-1)">前一天</button>
+        <input type="date" id="tlDate" class="input" onchange="loadTimeline()">
+        <button class="btn small" onclick="shiftTimeline(1)">后一天</button>
+        <button class="btn small" onclick="setTimelineToday()">今天</button>
+        <div class="spacer"></div>
+        <span class="muted small" id="tlSummary"></span>
+      </div>
+      <div class="calendar-strip" id="tlDays"></div>
+      <div class="timeline-list" id="tlList"></div>
+      <div id="tlEmpty" class="empty hidden">当日暂无事件或录像</div>
     </section>
 
     <!-- 任务中心 -->
@@ -192,6 +211,7 @@
             </div>
             <div class="form-row"><label>合并间隔（秒）</label><input type="number" id="stMergeGap" min="0" class="input"></div>
             <div class="form-row"><label>事件片段自动转预览</label><input type="checkbox" id="stAutoPreview"></div>
+            <div class="form-row"><label>失败自动重试次数（0 关闭）</label><input type="number" id="stAutoRetry" min="0" max="3" class="input"></div>
           </div>
           <div class="card">
             <h3>存储与下载</h3>
@@ -235,6 +255,23 @@
     </section>
   </main>
 
+  <!-- 只读分享页 -->
+  <section class="page hidden" id="page-share">
+    <div class="topbar share-topbar">
+      <div class="brand">
+        <img class="logo" src="/static/logo.png?v=1.6.0" alt="神眸">
+        <div>
+          <div class="brand-title">神眸录像分享</div>
+          <div class="brand-sub" id="shareSub">只读访问</div>
+        </div>
+      </div>
+    </div>
+    <div class="container">
+      <div class="grid library" id="shareGrid"></div>
+      <div id="shareEmpty" class="empty hidden">分享内容为空或已过期</div>
+    </div>
+  </section>
+
   <!-- 播放器弹窗 -->
   <div class="modal hidden" id="playerModal">
     <div class="modal-backdrop" onclick="closePlayer()"></div>
@@ -257,6 +294,9 @@
           <option value="2.5">2.5x</option><option value="3">3x</option>
         </select>
         <div class="spacer"></div>
+        <button class="btn small" id="playerLockBtn" onclick="togglePlayerLock()">锁定</button>
+        <button class="btn small" id="playerNoteBtn" onclick="editPlayerNote()">备注</button>
+        <button class="btn small" id="playerShareBtn" onclick="shareRecording()">分享此录像</button>
         <button class="btn small" id="playerPrevBtn" onclick="stepPlayer(-1)">上一段</button>
         <button class="btn small" id="playerNextBtn" onclick="stepPlayer(1)">下一段</button>
       </div>
@@ -266,7 +306,7 @@
   <!-- 平台访问密码登录 -->
   <div id="loginOverlay" class="login-overlay hidden">
     <div class="login-card">
-      <img class="logo" src="/static/logo.png?v=1.5.3" alt="神眸">
+      <img class="logo" src="/static/logo.png?v=1.6.0" alt="神眸">
       <h2>神眸录像归档</h2>
       <p class="muted small">请输入平台访问密码</p>
       <input id="loginPass" type="password" class="input login-input" placeholder="平台访问密码" autocomplete="current-password"
@@ -278,6 +318,6 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=1.5.3"></script>
+  <script src="/static/app.js?v=1.6.0"></script>
 </body>
 </html>

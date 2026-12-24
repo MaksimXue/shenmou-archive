@@ -6,11 +6,11 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import config, db, events, notify, worker
+from . import config, db, events, notify, reconcile, share, worker
 from .auth import AccountSession, reset_login_cache, test_device_with_credentials
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-APP_VERSION = "1.5.3"
+APP_VERSION = "1.6.0"
 APP_START = int(time.time())
 
 
@@ -18,6 +18,11 @@ APP_START = int(time.time())
 async def lifespan(app: FastAPI):
     db.init_db()
     config.ensure_dirs()
+    try:
+        reconcile.startup_reconcile()
+    except Exception:
+        import traceback
+        traceback.print_exc()
     w = worker.get_worker()
     w.start()
     try:
@@ -37,7 +42,7 @@ PUBLIC_API = ("/api/health", "/api/auth/status", "/api/auth/login")
 async def ui_guard(request: Request, call_next):
     """平台访问密码校验 + 禁止浏览器缓存旧版前端资源。"""
     path = request.url.path
-    if path.startswith("/api/") and path not in PUBLIC_API:
+    if path.startswith("/api/") and path not in PUBLIC_API and not path.startswith("/api/share/"):
         cfg = config.load_config()
         if (cfg.get("auth") or {}).get("password_hash"):
             expected = config.session_token(cfg)
@@ -45,7 +50,7 @@ async def ui_guard(request: Request, call_next):
             if not expected or not hmac.compare_digest(got, expected):
                 return JSONResponse({"detail": "需要登录后才能访问"}, status_code=401)
     resp = await call_next(request)
-    if path == "/" or path.startswith("/static/"):
+    if path == "/" or path.startswith("/static/") or path.startswith("/share/"):
         resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
         resp.headers["Pragma"] = "no-cache"
     elif path.startswith("/api/"):
@@ -75,7 +80,9 @@ def _recording_dict(r):
     d["has_preview"] = bool(d.get("preview")) and os.path.exists(os.path.join(config.dir_previews(), d["preview"]))
     d["labels"] = _parse_title_labels(d.get("title") or "", d.get("kind") or "")
     d["partial"] = "（部分）" in (d.get("title") or "")
-    d["thumb_url"] = f"/api/recordings/{rid}/thumb" if d.get("thumb") else None
+    d["thumb_url"] = (f"/api/recordings/{rid}/thumb"
+                      if d.get("thumb") and os.path.exists(os.path.join(config.dir_thumbs(), os.path.basename(d["thumb"])))
+                      else None)
     d["stream_url"] = f"/api/recordings/{rid}/stream"
     d["preview_url"] = f"/api/recordings/{rid}/preview-stream"
     d["download_url"] = f"/api/recordings/{rid}/download"
@@ -149,12 +156,13 @@ def overview():
         "config": {
             "service": {"enabled": bool((cfg.get("service") or {}).get("enabled", True))},
             "events": cfg["events"], "retention": cfg["retention"], "preview": cfg["preview"],
-            "speed": cfg["speed"],
+            "retry": cfg["retry"], "speed": cfg["speed"],
             "device_sn": cfg["device_sn"], "product_key": cfg["product_key"],
             "dirs": cfg["dirs"],
         },
         "last_event_scan": db.get_meta("last_event_scan"),
         "last_retention": _last_retention(),
+        "reconcile": reconcile.get_reconcile(),
         "scan_status": _scan_status(cfg),
         "server_time": config.now_local().isoformat(timespec="seconds"),
     }
@@ -655,13 +663,23 @@ def thumb_recording(rid: int):
     return FileResponse(p, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
 
 
-# ---------------- events metadata ----------------
+# ---------------- events metadata / timeline ----------------
+def _effective_sn(cfg):
+    sn = (cfg.get("device_sn") or "").strip()
+    if sn:
+        return sn
+    try:
+        return worker.get_worker()._effective_device(cfg)[0] or "device"
+    except Exception:
+        return "device"
+
+
 @app.get("/api/events")
 def day_events(date: str):
     if not re.match(r"^\d{4}-\d{2}-\d{2}$", date):
         raise HTTPException(400, "日期格式错误")
     cfg = config.load_config()
-    p = os.path.join(config.dir_events(cfg), cfg["device_sn"], date, "events.json")
+    p = os.path.join(config.dir_events(cfg), _effective_sn(cfg), date, "events.json")
     if not os.path.exists(p):
         return {"date": date, "items": []}
     try:
@@ -685,10 +703,288 @@ def event_snapshot(date: str, name: str):
     if not re.match(r"^\d{4}-\d{2}-\d{2}$", date) or "/" in name or "\\" in name or ".." in name:
         raise HTTPException(400, "参数错误")
     cfg = config.load_config()
-    p = os.path.join(config.dir_events(cfg), cfg["device_sn"], date, "snapshots", name)
+    p = os.path.join(config.dir_events(cfg), _effective_sn(cfg), date, "snapshots", name)
     if not os.path.exists(p):
         raise HTTPException(404, "图片不存在")
     return FileResponse(p, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
+
+
+@app.get("/api/events/days")
+def event_days():
+    """返回有事件记录的日期与数量，供日历快速定位。"""
+    cfg = config.load_config()
+    root = os.path.join(config.dir_events(cfg), _effective_sn(cfg))
+    out = []
+    if os.path.isdir(root):
+        for d in sorted(os.listdir(root), reverse=True):
+            if not re.match(r"^\d{4}-\d{2}-\d{2}$", d):
+                continue
+            p = os.path.join(root, d, "events.json")
+            if not os.path.isfile(p):
+                continue
+            try:
+                rows = json.load(open(p, encoding="utf-8"))
+                out.append({"date": d, "count": len(rows) if isinstance(rows, list) else 0})
+            except Exception:
+                pass
+    return {"days": out[:120]}
+
+
+@app.get("/api/timeline")
+def timeline(date: str):
+    """按天合并事件抓拍与录像记录，返回可点击播放的时间轴条目。"""
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", date):
+        raise HTTPException(400, "日期格式错误")
+    ev_items = day_events(date)["items"]
+    s, e = events.day_bounds_ts(date)
+    con = db.connect()
+    try:
+        recs = con.execute(
+            "SELECT * FROM recordings WHERE start_ts>=? AND start_ts<? ORDER BY start_ts ASC, id ASC",
+            (s, e)).fetchall()
+    finally:
+        con.close()
+    rec_dicts = [_recording_dict(r) for r in recs]
+    by_path = {os.path.basename(r["path"]): r["id"] for r in rec_dicts if r.get("path")}
+    items = []
+    for ev in ev_items:
+        rid = None
+        clip = os.path.basename(ev.get("clip") or "")
+        if clip and clip in by_path:
+            rid = by_path[clip]
+        else:
+            st = ev.get("clipStart")
+            en = ev.get("clipStop")
+            if st is not None and en is not None:
+                for r in rec_dicts:
+                    if r["kind"] == "event" and r["start_ts"] and r["end_ts"]:
+                        if not (r["end_ts"] < st - 2 or r["start_ts"] > en + 2):
+                            rid = r["id"]
+                            break
+        items.append({
+            "type": "event", "time": ev.get("clipStart") or ev.get("eventTime"),
+            "start_ts": ev.get("clipStart"), "end_ts": ev.get("clipStop"),
+            "label": ev.get("alarmName") or "事件", "snapshot": ev.get("snapshot"),
+            "recording_id": rid,
+        })
+    linked = set(x["recording_id"] for x in items if x.get("recording_id"))
+    for r in rec_dicts:
+        if r["kind"] == "range" or r["id"] not in linked:
+            items.append({
+                "type": "range" if r["kind"] == "range" else "event",
+                "time": r["start_ts"], "start_ts": r["start_ts"], "end_ts": r["end_ts"],
+                "label": "手动时段" if r["kind"] == "range" else "事件片段",
+                "snapshot": r.get("thumb_url"), "recording_id": r["id"],
+                "title": r.get("title"),
+            })
+    items.sort(key=lambda x: (x.get("time") or 0, x.get("recording_id") or 0))
+    return {"date": date, "items": items}
+
+
+# ---------------- recording meta (lock/note) ----------------
+class RecMetaReq(BaseModel):
+    locked: bool | None = None
+    note: str | None = None
+
+
+@app.put("/api/recordings/{rid}/meta")
+def put_recording_meta(rid: int, req: RecMetaReq):
+    con = db.connect()
+    try:
+        r = con.execute("SELECT id FROM recordings WHERE id=?", (rid,)).fetchone()
+        if not r:
+            raise HTTPException(404, "录像不存在")
+        sets, args = [], []
+        if req.locked is not None:
+            sets.append("locked=?")
+            args.append(1 if req.locked else 0)
+        if req.note is not None:
+            sets.append("note=?")
+            args.append(str(req.note)[:500])
+        if sets:
+            con.execute("UPDATE recordings SET " + ", ".join(sets) + " WHERE id=?", args + [rid])
+            con.commit()
+    finally:
+        con.close()
+    return {"ok": True, "locked": bool(req.locked) if req.locked is not None else None}
+
+
+# ---------------- startup reconciliation ----------------
+@app.get("/api/reconcile")
+def get_reconcile():
+    return reconcile.get_reconcile()
+
+
+@app.post("/api/reconcile/clean-orphans")
+def clean_reconcile_orphans():
+    return reconcile.clean_orphans()
+
+
+@app.post("/api/reconcile/remove-missing")
+def remove_reconcile_missing():
+    return reconcile.remove_missing()
+
+
+# ---------------- read-only share links ----------------
+class ShareReq(BaseModel):
+    scope: str = "recording"       # recording | library
+    rid: int | None = None
+    days: int = 7
+    date_from: str | None = None
+    date_to: str | None = None
+    kind: str | None = None
+    labels: str | None = None
+
+
+def _share_cfg():
+    return config.load_config()
+
+
+def _check_share(request: Request, rid=None):
+    tok_str = request.query_params.get("share") or request.headers.get("X-Share-Token") or ""
+    tok = share.parse_token(_share_cfg(), tok_str)
+    if not tok:
+        raise HTTPException(401, "分享链接无效或已过期")
+    if rid is not None and not share.allows_recording(tok, rid):
+        raise HTTPException(403, "该分享链接不包含此录像")
+    return tok
+
+
+@app.get("/share/{token}", response_class=HTMLResponse)
+def share_page(token: str):
+    cfg = _share_cfg()
+    if not share.parse_token(cfg, token):
+        return HTMLResponse("<h2>分享链接无效或已过期</h2>", status_code=404)
+    p = os.path.join(STATIC_DIR, "index.html")
+    return FileResponse(p, headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
+
+
+@app.post("/api/share/create")
+def create_share(request: Request, req: ShareReq):
+    cfg = _share_cfg()
+    days = max(1, min(30, int(req.days or 7)))
+    exp = int(time.time()) + days * 86400
+    payload = {"scope": req.scope, "exp": exp}
+    if req.scope == "recording":
+        if not req.rid:
+            raise HTTPException(400, "缺少录像 ID")
+        con = db.connect()
+        try:
+            r = con.execute("SELECT id FROM recordings WHERE id=?", (req.rid,)).fetchone()
+        finally:
+            con.close()
+        if not r:
+            raise HTTPException(404, "录像不存在")
+        payload["rid"] = int(req.rid)
+    else:
+        if req.date_from:
+            payload["date_from"] = req.date_from
+        if req.date_to:
+            payload["date_to"] = req.date_to
+        if req.kind:
+            payload["kind"] = req.kind
+        if req.labels:
+            payload["labels"] = req.labels
+        con = db.connect()
+        try:
+            rows = con.execute("SELECT id FROM recordings ORDER BY start_ts DESC LIMIT 500").fetchall()
+            payload["rids"] = [r["id"] for r in rows]
+        finally:
+            con.close()
+    token = share.create_token(cfg, payload)
+    base = str(request.base_url).rstrip("/")
+    return {"ok": True, "token": token, "url": base + "/share/" + token,
+            "expires": exp, "days": days}
+
+
+@app.get("/api/share/data")
+def share_data(request: Request):
+    tok = _check_share(request)
+    allowed = tok.get("rids")
+    if tok.get("scope") == "recording":
+        allowed = [int(tok["rid"])]
+    conds, args = [], []
+    if allowed is not None:
+        if not allowed:
+            return {"scope": tok["scope"], "expires": tok["exp"], "items": []}
+        conds.append("id IN (" + ",".join("?" for _ in allowed) + ")")
+        args += [int(x) for x in allowed]
+    if tok.get("date_from"):
+        conds.append("date>=?")
+        args.append(tok["date_from"])
+    if tok.get("date_to"):
+        conds.append("date<=?")
+        args.append(tok["date_to"])
+    if tok.get("kind") in ("event", "range"):
+        conds.append("kind=?")
+        args.append(tok["kind"])
+    where = ("WHERE " + " AND ".join(conds)) if conds else ""
+    con = db.connect()
+    try:
+        rows = con.execute(f"SELECT * FROM recordings {where} ORDER BY start_ts DESC, id DESC LIMIT 200", args).fetchall()
+    finally:
+        con.close()
+    items = []
+    q = "?share=" + request.query_params.get("share", "")
+    for r in rows:
+        d = _recording_dict(r)
+        d["share_stream_url"] = d["stream_url"] + q
+        d["share_preview_url"] = d["preview_url"] + q
+        d["share_download_url"] = d["download_url"] + q
+        d["share_thumb_url"] = (d["thumb_url"] + q) if d.get("thumb_url") else None
+        items.append(d)
+    return {"scope": tok["scope"], "expires": tok["exp"], "items": items}
+
+
+def _share_file(request: Request, rid: int, field: str):
+    _check_share(request, rid)
+    con = db.connect()
+    try:
+        r = con.execute("SELECT * FROM recordings WHERE id=?", (rid,)).fetchone()
+    finally:
+        con.close()
+    if not r:
+        raise HTTPException(404, "录像不存在")
+    if field == "stream":
+        return _serve_file(r["path"], request, "video/mp4")
+    if field == "preview":
+        name = r["preview"]
+        if not name:
+            raise HTTPException(404, "无预览")
+        return _serve_file(os.path.join(config.dir_previews(), name), request, "video/mp4")
+    if field == "download":
+        if not r["path"] or not os.path.exists(r["path"]):
+            raise HTTPException(404, "文件不存在")
+        return _serve_file(r["path"], request, "video/mp4",
+                           download_name=os.path.basename(r["path"]), inline=False)
+    if field == "thumb":
+        if not r["thumb"]:
+            raise HTTPException(404, "无缩略图")
+        p = os.path.join(config.dir_thumbs(), os.path.basename(r["thumb"]))
+        if not os.path.exists(p):
+            raise HTTPException(404, "无缩略图")
+        return FileResponse(p, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
+    raise HTTPException(400, "参数错误")
+
+
+@app.api_route("/api/share/stream/{rid}", methods=["GET", "HEAD"])
+def share_stream(request: Request, rid: int):
+    return _share_file(request, rid, "stream")
+
+
+@app.api_route("/api/share/preview-stream/{rid}", methods=["GET", "HEAD"])
+def share_preview_stream(request: Request, rid: int):
+    return _share_file(request, rid, "preview")
+
+
+@app.get("/api/share/download/{rid}")
+def share_download(request: Request, rid: int):
+    return _share_file(request, rid, "download")
+
+
+@app.get("/api/share/thumb/{rid}")
+def share_thumb(request: Request, rid: int):
+    return _share_file(request, rid, "thumb")
 
 
 # ---------------- auth & push ----------------
@@ -789,6 +1085,7 @@ class ConfigReq(BaseModel):
     account_password: str | None = None   # plaintext from UI; converted to md5
     events: dict | None = None
     preview: dict | None = None
+    retry: dict | None = None
     retention: dict | None = None
     speed: int | None = None
     dirs: dict | None = None
@@ -861,6 +1158,11 @@ def put_config(req: ConfigReq):
         ev["merge_gap"] = max(0, int(ev.get("merge_gap", 15)))
     if req.preview and "auto_event" in req.preview:
         cfg.setdefault("preview", {})["auto_event"] = bool(req.preview["auto_event"])
+    if req.retry and "max_auto" in req.retry:
+        try:
+            cfg.setdefault("retry", {})["max_auto"] = min(3, max(0, int(req.retry["max_auto"])))
+        except Exception:
+            cfg.setdefault("retry", {})["max_auto"] = 2
     if req.retention:
         ret = cfg.setdefault("retention", {})
         if "days" in req.retention:

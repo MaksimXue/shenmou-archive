@@ -35,6 +35,9 @@ CREATE TABLE IF NOT EXISTS recordings (
   preview TEXT DEFAULT '',
   source TEXT DEFAULT 'web',
   task_id INTEGER,
+  missing INTEGER DEFAULT 0,
+  locked INTEGER DEFAULT 0,
+  note TEXT DEFAULT '',
   created_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS event_windows (
@@ -66,6 +69,15 @@ def connect():
 def init_db():
     con = connect()
     con.executescript(SCHEMA)
+    # 兼容已有数据库：补齐新增列
+    cols = {r["name"] for r in con.execute("PRAGMA table_info(recordings)").fetchall()}
+    for col, ddl in (
+        ("missing", "ALTER TABLE recordings ADD COLUMN missing INTEGER DEFAULT 0"),
+        ("locked", "ALTER TABLE recordings ADD COLUMN locked INTEGER DEFAULT 0"),
+        ("note", "ALTER TABLE recordings ADD COLUMN note TEXT DEFAULT ''"),
+    ):
+        if col not in cols:
+            con.execute(ddl)
     con.commit()
     # mark interrupted running tasks from previous process
     con.execute("UPDATE tasks SET status='failed', message='服务重启中断', finished_at=? WHERE status='running'", (int(time.time()),))

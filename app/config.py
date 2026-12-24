@@ -24,6 +24,7 @@ DEFAULT_CONFIG = {
         "merge_gap": 15,
     },
     "preview": {"auto_event": False},
+    "retry": {"max_auto": 2},
     "retention": {"days": 0, "max_gb": 0},
     "speed": 2,
     "dirs": {"events": "events", "recordings": "recordings"},
@@ -66,6 +67,11 @@ def load_config():
             cfg["retention"] = dict(DEFAULT_CONFIG["retention"])
         if not isinstance(cfg.get("preview"), dict):
             cfg["preview"] = dict(DEFAULT_CONFIG["preview"])
+        if not isinstance(cfg.get("retry"), dict):
+            cfg["retry"] = dict(DEFAULT_CONFIG["retry"])
+        else:
+            for k, v in DEFAULT_CONFIG["retry"].items():
+                cfg["retry"].setdefault(k, v)
         return cfg
 
 

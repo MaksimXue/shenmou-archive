@@ -53,6 +53,7 @@ class Worker:
     def __init__(self):
         self._stop = threading.Event()
         self._thread = None
+        self._preview_thread = None
         self._last_scan_enqueue = 0.0
         self._started_at = time.time()
         self._last_msg = ""
@@ -62,12 +63,16 @@ class Worker:
             return
         self._stop.clear()
         self._thread = threading.Thread(target=self._run, name="archive-worker", daemon=True)
+        self._preview_thread = threading.Thread(target=self._preview_loop, name="preview-worker", daemon=True)
         self._thread.start()
+        self._preview_thread.start()
 
     def stop(self):
         self._stop.set()
         if self._thread:
             self._thread.join(timeout=5)
+        if self._preview_thread:
+            self._preview_thread.join(timeout=5)
 
     # ---------------- main loop ----------------
     def _run(self):
@@ -76,32 +81,51 @@ class Worker:
         self._scheduler_tick(first=True)
         while not self._stop.is_set():
             try:
+                self._scheduler_tick()
                 task = self._claim_next()
                 if task:
                     self._execute(task)
                 else:
-                    self._scheduler_tick()
                     self._stop.wait(0.8)
             except Exception:
                 traceback.print_exc()
                 self._stop.wait(2.0)
 
-    def _claim_next(self):
+    def _preview_loop(self):
+        """转码预览独立线程，不占用事件扫描与录像下载的串行队列。"""
+        while not self._stop.is_set():
+            try:
+                task = self._claim_preview()
+                if task:
+                    self._execute(task)
+                else:
+                    self._stop.wait(0.8)
+            except Exception:
+                traceback.print_exc()
+                self._stop.wait(2.0)
+
+    def _claim(self, where):
         con = db.connect()
         try:
-            r = con.execute("SELECT * FROM tasks WHERE status='queued' ORDER BY id LIMIT 1").fetchone()
+            r = con.execute(f"SELECT * FROM tasks WHERE status='queued' AND {where} ORDER BY id LIMIT 1").fetchone()
             if not r:
                 return None
             t = db.row_to_dict(r)
-            if t["type"] == "preview":
-                pass
-            con.execute("UPDATE tasks SET status='running', started_at=?, message='启动中' WHERE id=?",
-                        (int(time.time()), t["id"]))
+            cur = con.execute("UPDATE tasks SET status='running', started_at=?, message='启动中' WHERE id=? AND status='queued'",
+                              (int(time.time()), t["id"]))
             con.commit()
+            if cur.rowcount == 0:
+                return None
             t["status"] = "running"
             return t
         finally:
             con.close()
+
+    def _claim_next(self):
+        return self._claim("type!='preview'")
+
+    def _claim_preview(self):
+        return self._claim("type='preview'")
 
     # ---------------- scheduler ----------------
     def _scheduler_tick(self, first=False):
@@ -173,17 +197,51 @@ class Worker:
         except Exception as e:
             traceback.print_exc()
             err = str(e)[:400]
-            update_task(tid, status="failed", finished_at=int(time.time()), message=f"失败: {err}")
+            cfg = config.load_config()
+            will_retry = self._maybe_auto_retry(task, params if isinstance(params, dict) else {}, err, cfg)
+            update_task(tid, status="failed", finished_at=int(time.time()),
+                        message=(f"失败（将自动重试）：{err}" if will_retry else f"失败: {err}"))
             if task["type"] == "scan":
                 self._set_scan_state(False, f"扫描失败：{err}", error=err)
-            else:
+            elif not will_retry:
                 try:
-                    notify.notify_task_failed(config.load_config(), task, err)
+                    notify.notify_task_failed(cfg, task, err)
                 except Exception:
                     traceback.print_exc()
         finally:
             if task["type"] == "scan":
                 self._cleanup_scan_tasks()
+
+    @staticmethod
+    def _maybe_auto_retry(task, params, err, cfg):
+        """仅对瞬时网络/鉴权类错误自动重排，永久错误不重试。"""
+        if task["type"] not in ("event", "range"):
+            return False
+        low = err.lower()
+        permanent = ("设备未返回视频数据", "mux failed", "no video data", "转码失败",
+                     "录像文件不存在", "参数错误", "日期格式错误", "超出保留范围")
+        if any(k.lower() in low for k in permanent):
+            return False
+        transient = ("timeout", "timed out", "idle timeout", "connection", "socket", "eof",
+                     "ssl", "tunnel", "500", "502", "503", "504", "429", "401", "403",
+                     "token", "login", "publish failed", "subscribe failed", "getServerInfo",
+                     "getSmmServerInfo", "mqtt", "broken pipe", "reset by peer",
+                     "设备离线", "网络", "暂时", "重连")
+        if not any(k.lower() in low for k in transient):
+            return False
+        try:
+            max_auto = max(0, min(3, int((cfg.get("retry") or {}).get("max_auto", 2))))
+        except Exception:
+            max_auto = 2
+        attempt = int(params.get("retry_count") or 0) + 1
+        if attempt > max_auto:
+            return False
+        new_params = dict(params)
+        new_params["retry_count"] = attempt
+        new_params["auto"] = True
+        title = str(task["title"]).split(" (自动重试")[0] + f" (自动重试 {attempt}/{max_auto})"
+        enqueue_task(task["type"], title, new_params)
+        return True
 
     def _set_scan_state(self, ok, message, error="", dates=None, new=None):
         info = {"at": int(time.time()), "ok": bool(ok), "message": message, "error": error or "",
@@ -532,6 +590,7 @@ class Worker:
         try:
             rows = con.execute(
                 "SELECT id, size, start_ts, created_at FROM recordings "
+                "WHERE COALESCE(locked, 0)=0 AND COALESCE(missing, 0)=0 "
                 "ORDER BY COALESCE(start_ts, created_at) ASC, id ASC").fetchall()
         finally:
             con.close()
