@@ -20,7 +20,8 @@ def _secret(cfg) -> bytes:
     s = auth.get("session_secret") or auth.get("password_hash") or ""
     if not s:
         s = hashlib.sha256(("share:" + config.DATA_DIR).encode("utf-8")).hexdigest()
-    return s.encode("utf-8")
+    epoch = str(int(auth.get("share_epoch") or 0))
+    return (s + ":" + epoch).encode("utf-8")
 
 
 def create_token(cfg, payload: dict) -> str:

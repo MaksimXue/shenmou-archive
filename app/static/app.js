@@ -424,7 +424,7 @@ async function loadRecordings(page) {
             <button class="btn small primary" onclick="openPlayer(${r.id})">播放</button>
             <a class="btn small" href="${r.download_url}" download>下载</a>
             ${r.has_preview ? '' : `<button class="btn small" onclick="requestPreviewFor(${r.id}, this)">转码预览</button>`}
-            <button class="btn small" onclick="toggleLock(${r.id})">${r.locked ? '取消锁定' : '锁定'}</button>
+            <button class="btn small" onclick="toggleLock(${r.id}, ${r.locked ? 'true' : 'false'})">${r.locked ? '取消锁定' : '锁定'}</button>
             <button class="btn small" onclick="editNote(${r.id})">备注</button>
             <button class="btn small danger" onclick="deleteRecording(${r.id})">删除</button>
           </div>
@@ -463,9 +463,10 @@ async function deleteRecording(id) {
   try { await api('/api/recordings/' + id, { method: 'DELETE' }); toast('已删除'); loadRecordings(); if (state.tab === 'overview') loadOverview(); }
   catch (e) { toast(e.message); }
 }
-async function toggleLock(id) {
+async function toggleLock(id, current) {
   const rec = state.currentRec && state.currentRec.id === id ? state.currentRec : null;
-  const next = rec ? !rec.locked : true;
+  const cur = (typeof current === 'boolean') ? current : (rec ? !!rec.locked : false);
+  const next = !cur;
   try {
     await api('/api/recordings/' + id + '/meta', { method: 'PUT', body: JSON.stringify({ locked: next }) });
     if (rec) { rec.locked = next; updatePlayerControls(rec); }
@@ -489,7 +490,7 @@ async function editNote(id) {
     loadRecordings();
   } catch (e) { toast(e.message); }
 }
-function togglePlayerLock() { if (state.currentRec) toggleLock(state.currentRec.id); }
+function togglePlayerLock() { if (state.currentRec) toggleLock(state.currentRec.id, !!state.currentRec.locked); }
 function editPlayerNote() { if (state.currentRec) editNote(state.currentRec.id); }
 
 /* ---------- read-only share ---------- */
@@ -512,6 +513,13 @@ function shareCurrentFilter() {
     labels: state.labels.length ? state.labels.join(',') : null,
   };
   createShareLink(body);
+}
+async function revokeShares() {
+  if (!confirm('确定撤销全部分享链接吗？已发出的只读链接会立即失效。')) return;
+  try {
+    await api('/api/share/revoke', { method: 'POST', body: '{}' });
+    toast('已撤销全部分享链接');
+  } catch (e) { toast(e.message); }
 }
 function enterShareMode(token) {
   state.shareToken = token;
@@ -566,6 +574,7 @@ function shiftTimeline(delta) {
 async function loadTimeline() {
   const date = $('tlDate').value || todayStr(0);
   $('tlDate').value = date;
+  state.tlDate = date;
   try {
     const [days, data] = await Promise.all([
       api('/api/events/days'),
@@ -611,9 +620,23 @@ function renderTimeline(items) {
         <div class="tl-time">${time} ${tag}</div>
         <div class="tl-desc">${esc(it.title || it.label || '')}${dur ? ' · ' + dur : ''}</div>
       </div>
-      ${it.recording_id ? `<button class="btn small primary" onclick="openPlayer(${it.recording_id})">播放</button>` : '<span class="muted small">未归档</span>'}
+      ${it.recording_id
+        ? `<button class="btn small primary" onclick="openPlayer(${it.recording_id})">播放</button>`
+        : `<button class="btn small" onclick="exportTimelineRange(${it.start_ts || 0}, ${it.end_ts || 0})">补导出</button>`}
     </div>`;
   }).join('');
+}
+async function exportTimelineRange(st, en) {
+  if (!st || !en || en <= st) return toast('该事件缺少起止时间，无法补导出');
+  const date = state.tlDate || $('tlDate').value || todayStr(0);
+  try {
+    const r = await api('/api/export/range', {
+      method: 'POST',
+      body: JSON.stringify({ date: date, start_time: fmtClock(st), end_time: fmtClock(en) }),
+    });
+    toast('已加入补导出任务 #' + r.task_id);
+    switchTab('tasks');
+  } catch (e) { toast(e.message, 4000); }
 }
 
 /* ---------- player ---------- */
@@ -656,7 +679,7 @@ function applyPlayerSource(rec, usePreview, notice) {
   const base = usePreview && rec.has_preview
     ? (state.shareToken ? rec.share_preview_url : rec.preview_url)
     : (state.shareToken ? rec.share_stream_url : rec.stream_url);
-  video.src = base + '?t=' + Date.now();
+  video.src = base + (base.indexOf('?') >= 0 ? '&' : '?') + 't=' + Date.now();
   video.load();
   updatePlayerControls(rec);
   if (notice) showPlayerNotice(notice, true);
@@ -896,6 +919,9 @@ function taskOps(t) {
     return `<button class="btn small danger" onclick="cancelTask(${t.id})">取消</button>`;
   }
   if (t.status === 'failed') {
+    if (t.result && t.result.auto_retried) {
+      return `<span class="muted small" title="已自动重新排队">已自动重试${t.result.retry_task_id ? ' #' + t.result.retry_task_id : ''}</span>`;
+    }
     return `<button class="btn small" onclick="retryTask(${t.id})">重试</button>`;
   }
   const rid = t.result && (t.result.recording_id || (t.result.recording_id === 0 ? 0 : null));
@@ -1083,6 +1109,10 @@ setInterval(() => {
   if (state.tab === 'overview') loadOverview();
   else if (state.tab === 'tasks') loadTasks();
 }, 3000);
+setInterval(() => {
+  if (state.shareToken || document.hidden || !state.authed) return;
+  if (state.tab === 'timeline') loadTimeline();
+}, 30000);
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closePlayer(); });
 
 /* init */

@@ -55,6 +55,7 @@ class Worker:
         self._thread = None
         self._preview_thread = None
         self._last_scan_enqueue = 0.0
+        self._last_tick = 0.0
         self._started_at = time.time()
         self._last_msg = ""
 
@@ -78,10 +79,14 @@ class Worker:
     def _run(self):
         # initial scan shortly after boot
         time.sleep(2.0)
+        self._last_tick = time.time()
         self._scheduler_tick(first=True)
         while not self._stop.is_set():
             try:
-                self._scheduler_tick()
+                now = time.time()
+                if now - self._last_tick >= 5.0:
+                    self._last_tick = now
+                    self._scheduler_tick()
                 task = self._claim_next()
                 if task:
                     self._execute(task)
@@ -198,12 +203,22 @@ class Worker:
             traceback.print_exc()
             err = str(e)[:400]
             cfg = config.load_config()
-            will_retry = self._maybe_auto_retry(task, params if isinstance(params, dict) else {}, err, cfg)
-            update_task(tid, status="failed", finished_at=int(time.time()),
-                        message=(f"失败（将自动重试）：{err}" if will_retry else f"失败: {err}"))
+            if task["type"] == "preview" and ("录像不存在" in err or "录像文件不存在" in err):
+                # 录像已被删除：跳过转码，不作为失败任务推送
+                update_task(tid, status="cancelled", finished_at=int(time.time()),
+                            message="录像已删除，跳过转码")
+                return
+            retry_tid = self._maybe_auto_retry(task, params if isinstance(params, dict) else {}, err, cfg)
+            if retry_tid:
+                update_task(tid, status="failed", finished_at=int(time.time()),
+                            result=json.dumps({"auto_retried": True, "retry_task_id": retry_tid},
+                                              ensure_ascii=False),
+                            message=f"失败（已自动重试，新任务 #{retry_tid}）：{err}")
+            else:
+                update_task(tid, status="failed", finished_at=int(time.time()), message=f"失败: {err}")
             if task["type"] == "scan":
                 self._set_scan_state(False, f"扫描失败：{err}", error=err)
-            elif not will_retry:
+            elif not retry_tid:
                 try:
                     notify.notify_task_failed(cfg, task, err)
                 except Exception:
@@ -214,34 +229,33 @@ class Worker:
 
     @staticmethod
     def _maybe_auto_retry(task, params, err, cfg):
-        """仅对瞬时网络/鉴权类错误自动重排，永久错误不重试。"""
+        """仅对瞬时网络/鉴权类错误自动重排，永久错误不重试；返回新任务 ID 或 0。"""
         if task["type"] not in ("event", "range"):
-            return False
+            return 0
         low = err.lower()
         permanent = ("设备未返回视频数据", "mux failed", "no video data", "转码失败",
                      "录像文件不存在", "参数错误", "日期格式错误", "超出保留范围")
         if any(k.lower() in low for k in permanent):
-            return False
+            return 0
         transient = ("timeout", "timed out", "idle timeout", "connection", "socket", "eof",
                      "ssl", "tunnel", "500", "502", "503", "504", "429", "401", "403",
                      "token", "login", "publish failed", "subscribe failed", "getServerInfo",
                      "getSmmServerInfo", "mqtt", "broken pipe", "reset by peer",
                      "设备离线", "网络", "暂时", "重连")
         if not any(k.lower() in low for k in transient):
-            return False
+            return 0
         try:
             max_auto = max(0, min(3, int((cfg.get("retry") or {}).get("max_auto", 2))))
         except Exception:
             max_auto = 2
         attempt = int(params.get("retry_count") or 0) + 1
         if attempt > max_auto:
-            return False
+            return 0
         new_params = dict(params)
         new_params["retry_count"] = attempt
         new_params["auto"] = True
         title = str(task["title"]).split(" (自动重试")[0] + f" (自动重试 {attempt}/{max_auto})"
-        enqueue_task(task["type"], title, new_params)
-        return True
+        return enqueue_task(task["type"], title, new_params)
 
     def _set_scan_state(self, ok, message, error="", dates=None, new=None):
         info = {"at": int(time.time()), "ok": bool(ok), "message": message, "error": error or "",
@@ -589,25 +603,42 @@ class Worker:
         con = db.connect()
         try:
             rows = con.execute(
-                "SELECT id, size, start_ts, created_at FROM recordings "
-                "WHERE COALESCE(locked, 0)=0 AND COALESCE(missing, 0)=0 "
+                "SELECT id, size, start_ts, created_at, path, locked, missing FROM recordings "
                 "ORDER BY COALESCE(start_ts, created_at) ASC, id ASC").fetchall()
         finally:
             con.close()
         now = int(time.time())
+        # 实时校验文件存在性，避免文件已丢失的记录仍按旧大小计入占用而误删正常录像
+        missing_now, valid = [], []
+        for r in rows:
+            if r["path"] and os.path.isfile(r["path"]):
+                valid.append(r)
+            elif not r["missing"]:
+                missing_now.append(r["id"])
+        if missing_now:
+            con = db.connect()
+            try:
+                con.executemany("UPDATE recordings SET missing=1 WHERE id=?", [(x,) for x in missing_now])
+                con.commit()
+            finally:
+                con.close()
         cutoff = now - days * 86400
         remove_ids = []
         if days > 0:
-            for r in rows:
+            for r in valid:
+                if int(r["locked"] or 0):
+                    continue
                 if (r["start_ts"] or r["created_at"] or now) < cutoff:
                     remove_ids.append(r["id"])
-        keep = [r for r in rows if r["id"] not in remove_ids]
+        keep = [r for r in valid if r["id"] not in remove_ids]
         total_size = sum(int(r["size"] or 0) for r in keep)
         limit_bytes = max_gb * 1024 ** 3
         if max_gb > 0:
             for r in keep:
                 if total_size <= limit_bytes:
                     break
+                if int(r["locked"] or 0):
+                    continue  # 锁定项计入占用但永不删除
                 remove_ids.append(r["id"])
                 total_size -= int(r["size"] or 0)
         removed, freed = [], 0

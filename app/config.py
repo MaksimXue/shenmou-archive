@@ -14,7 +14,7 @@ DEFAULT_CONFIG = {
     "service": {"enabled": True},
     "push": {"sendkey": "", "base_url": "", "notify_recording": True, "notify_failure": True,
              "notify_disk_warning": True},
-    "auth": {"password_hash": "", "salt": "", "session_secret": ""},
+    "auth": {"password_hash": "", "salt": "", "session_secret": "", "share_epoch": 0},
     "events": {
         "enabled": True,
         "interval_min": 5,
@@ -62,7 +62,9 @@ def load_config():
             for k, v in DEFAULT_CONFIG["push"].items():
                 cfg["push"].setdefault(k, v)
         if not isinstance(cfg.get("auth"), dict):
-            cfg["auth"] = {"password_hash": "", "salt": "", "session_secret": ""}
+            cfg["auth"] = {"password_hash": "", "salt": "", "session_secret": "", "share_epoch": 0}
+        else:
+            cfg["auth"].setdefault("share_epoch", 0)
         if not isinstance(cfg.get("retention"), dict):
             cfg["retention"] = dict(DEFAULT_CONFIG["retention"])
         if not isinstance(cfg.get("preview"), dict):

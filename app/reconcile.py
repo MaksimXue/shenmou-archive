@@ -1,6 +1,7 @@
 """Startup DB/disk reconciliation: mark missing recordings and report orphan files."""
 import json
 import os
+import shutil
 import time
 from . import config, db
 
@@ -53,6 +54,18 @@ def startup_reconcile(cfg=None):
     """核对数据库与磁盘；结果写入 meta.last_reconcile，供概览页展示。"""
     cfg = cfg or config.load_config()
     config.ensure_dirs(cfg)
+    # 启动时清理崩溃/中断遗留的临时任务目录
+    tmp_dir = config.dir_tmp(cfg)
+    if os.path.isdir(tmp_dir):
+        for name in os.listdir(tmp_dir):
+            p = os.path.join(tmp_dir, name)
+            try:
+                if os.path.isdir(p):
+                    shutil.rmtree(p, ignore_errors=True)
+                else:
+                    os.remove(p)
+            except OSError:
+                pass
     known, rows = _list_known(cfg)
     con = db.connect()
     missing_ids = []

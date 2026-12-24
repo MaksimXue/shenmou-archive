@@ -10,7 +10,7 @@ from . import config, db, events, notify, reconcile, share, worker
 from .auth import AccountSession, reset_login_cache, test_device_with_credentials
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-APP_VERSION = "1.6.0"
+APP_VERSION = "1.6.1"
 APP_START = int(time.time())
 
 
@@ -305,6 +305,8 @@ def retry_task(tid: int):
         raise HTTPException(400, "该类型任务不支持重试")
     if t["status"] != "failed":
         raise HTTPException(400, "只有失败的任务可以重试")
+    if isinstance(t.get("result"), dict) and t["result"].get("auto_retried"):
+        raise HTTPException(400, "该任务已自动重排重试，请查看新任务")
     params = t.get("params") or {}
     if isinstance(params, str):
         try:
@@ -885,9 +887,25 @@ def create_share(request: Request, req: ShareReq):
             payload["kind"] = req.kind
         if req.labels:
             payload["labels"] = req.labels
+        conds, args = [], []
+        if req.date_from:
+            conds.append("date>=?")
+            args.append(req.date_from)
+        if req.date_to:
+            conds.append("date<=?")
+            args.append(req.date_to)
+        if req.kind in ("event", "range"):
+            conds.append("kind=?")
+            args.append(req.kind)
+        label_list = [x.strip() for x in (req.labels or "").split(",") if x.strip()]
+        if label_list:
+            conds.append("(" + " OR ".join("title LIKE ?" for _ in label_list) + ")")
+            args += [f"%{x}%" for x in label_list]
+        where = ("WHERE " + " AND ".join(conds)) if conds else ""
         con = db.connect()
         try:
-            rows = con.execute("SELECT id FROM recordings ORDER BY start_ts DESC LIMIT 500").fetchall()
+            rows = con.execute(
+                f"SELECT id FROM recordings {where} ORDER BY start_ts DESC, id DESC LIMIT 500", args).fetchall()
             payload["rids"] = [r["id"] for r in rows]
         finally:
             con.close()
@@ -895,6 +913,18 @@ def create_share(request: Request, req: ShareReq):
     base = str(request.base_url).rstrip("/")
     return {"ok": True, "token": token, "url": base + "/share/" + token,
             "expires": exp, "days": days}
+
+
+@app.post("/api/share/revoke")
+def revoke_shares():
+    cfg = _share_cfg()
+    auth = cfg.setdefault("auth", {})
+    try:
+        auth["share_epoch"] = int(auth.get("share_epoch") or 0) + 1
+    except Exception:
+        auth["share_epoch"] = 1
+    config.save_config(cfg)
+    return {"ok": True}
 
 
 @app.get("/api/share/data")
@@ -918,6 +948,10 @@ def share_data(request: Request):
     if tok.get("kind") in ("event", "range"):
         conds.append("kind=?")
         args.append(tok["kind"])
+    label_list = [x.strip() for x in (tok.get("labels") or "").split(",") if x.strip()]
+    if label_list:
+        conds.append("(" + " OR ".join("title LIKE ?" for _ in label_list) + ")")
+        args += [f"%{x}%" for x in label_list]
     where = ("WHERE " + " AND ".join(conds)) if conds else ""
     con = db.connect()
     try:

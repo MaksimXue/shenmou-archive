@@ -18,7 +18,7 @@
 | 只读分享链接 | 生成带有效期的 HMAC 签名链接，对方无需平台密码即可只读查看、播放与下载指定录像或当前筛选结果 |
 | 启动对账 | 启动时核对数据库与磁盘，标记文件丢失记录并提示未登记孤儿文件，可在概览页确认清理 |
 | 手动时段导出 | 位于概览页「当前任务」下方，手动选择某天某时段（精确到秒）导出为手动时段片段；支持任务进度与中途取消（已下载部分自动保存） |
-| 自动保留 | 自定义保留天数与空间上限（0 表示不限制），到期自动删除最旧录像（含缩略图与预览），不重复下载已清理事件 |
+| 自动保留 | 自定义保留天数与空间上限（0 表示不限制），到期自动删除最旧录像（含缩略图与预览），锁定项受保护，不重复下载已清理事件 |
 | 任务中心 | 事件自动扫描独立状态行（最近扫描时间/结果/下次扫描时间）；任务类型、状态、时间、关键词筛选与 20/50/100 分页；实时进度、取消、失败重试、播放已生成录像、清理 |
 | 消息推送 | Server酱（自动识别 Turbo / Server酱³ / Server酱 Max）；新增录像、任务失败、磁盘告警推送，带网页跳转链接；配置后自动发测试推送 |
 | 平台访问密码 | 可设置/修改访问密码，打开网页需先登录，接口与视频流均受保护 |
@@ -225,8 +225,17 @@ cd service
 | POST | `/api/auth/password` | 设置/修改平台访问密码 `{current_password, new_password}` |
 | POST | `/api/push/test` | 发送 Server酱测试推送 |
 | GET | `/api/scan/status` | 事件自动扫描状态（最近扫描时间/结果/下次扫描时间） |
-| POST | `/api/tasks/{id}/retry` | 重试失败的下载/转码任务 |
+| POST | `/api/tasks/{id}/retry` | 重试失败的下载/转码任务（已自动重排的任务会拒绝手动重试） |
 | GET | `/api/events?date=` | 某天事件元数据（含抓拍图与片段文件名） |
+| GET | `/api/events/days` | 有事件记录的日期与数量 |
+| GET | `/api/timeline?date=` | 某天事件抓拍与录像合并时间线 |
+| PUT | `/api/recordings/{id}/meta` | 设置锁定与备注 `{locked, note}` |
+| GET | `/api/reconcile` | 最近一次启动对账结果（丢失记录 / 孤儿文件） |
+| POST | `/api/reconcile/clean-orphans`、`/api/reconcile/remove-missing` | 清理未登记文件 / 清理文件丢失记录 |
+| POST | `/api/share/create` | 生成只读分享链接 `{scope, rid, days, date_from, date_to, kind, labels}`（有效期 1–30 天） |
+| POST | `/api/share/revoke` | 撤销全部分享链接（旧链接立即失效） |
+| GET | `/share/{token}`、`/api/share/data?share=` | 只读分享页与分享数据（无需平台密码） |
+| GET | `/api/share/stream/{id}`、`preview-stream/{id}`、`download/{id}`、`thumb/{id}` | 分享范围内的播放/下载/缩略图（需携带 `share` 令牌） |
 
 ## 故障排查
 
