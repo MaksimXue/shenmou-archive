@@ -4,13 +4,13 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>神眸录像归档</title>
-  <link rel="icon" type="image/png" href="/static/logo.png?v=1.5.2">
-  <link rel="stylesheet" href="/static/style.css?v=1.5.2">
+  <link rel="icon" type="image/png" href="/static/logo.png?v=1.5.3">
+  <link rel="stylesheet" href="/static/style.css?v=1.5.3">
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <img class="logo" src="/static/logo.png?v=1.5.2" alt="神眸">
+      <img class="logo" src="/static/logo.png?v=1.5.3" alt="神眸">
       <div>
         <div class="brand-title">神眸录像归档</div>
         <div class="brand-sub" id="brandSub">本地 NAS 录像服务</div>
@@ -19,7 +19,6 @@
     <nav class="tabs" id="tabs">
       <button class="tab active" data-tab="overview">概览</button>
       <button class="tab" data-tab="library">录像库</button>
-      <button class="tab" data-tab="export">手动导出</button>
       <button class="tab" data-tab="tasks">任务中心 <span class="badge-dot" id="taskBadge"></span></button>
       <button class="tab" data-tab="settings">设置</button>
     </nav>
@@ -32,14 +31,29 @@
     <section class="page" id="page-overview">
       <div class="grid stats" id="statsGrid"></div>
       <div class="grid two">
-        <div class="card">
-          <div class="card-head"><h3>当前任务</h3><span class="muted" id="taskSummary"></span></div>
-          <div id="runningBox"></div>
-          <div class="quick-actions">
-            <button class="btn primary" onclick="scanEvents()">立即扫描事件</button>
-            <button class="btn" onclick="testDevice()">测试设备连接</button>
+        <div class="stack">
+          <div class="card">
+            <div class="card-head"><h3>当前任务</h3><span class="muted" id="taskSummary"></span></div>
+            <div id="runningBox"></div>
+            <div class="quick-actions">
+              <button class="btn primary" onclick="scanEvents()">立即扫描事件</button>
+              <button class="btn" onclick="testDevice()">测试设备连接</button>
+            </div>
+            <div id="deviceBox" class="device-box"></div>
           </div>
-          <div id="deviceBox" class="device-box"></div>
+          <div class="card">
+            <h3>手动选择时段导出</h3>
+            <p class="muted">从摄像头 TF 卡回放指定日期、指定时间段的录像，保存为手动时段片段。</p>
+            <div class="form-row"><label>日期</label><input type="date" id="exDate" class="input"></div>
+            <div class="form-row"><label>开始时间</label><input type="time" id="exStart" class="input" value="00:00"></div>
+            <div class="form-row"><label>结束时间</label><input type="time" id="exEnd" class="input" value="23:59"></div>
+            <div class="quick-row">
+              <button class="btn small" onclick="setExportPreset('00:00','12:00')">上午</button>
+              <button class="btn small" onclick="setExportPreset('12:00','23:59')">下午</button>
+            </div>
+            <button class="btn primary wide" onclick="submitRangeExport()">开始导出</button>
+            <p class="hint">16GB TF 卡约只能保留最近 16 小时录像，超出范围的时段可能无法拉取或只有部分内容。</p>
+          </div>
         </div>
         <div class="card">
           <div class="card-head"><h3>导出计划</h3></div>
@@ -59,7 +73,7 @@
           <button class="seg" data-kind="range">手动时段</button>
         </div>
         <div class="filter-drop" id="labelDrop">
-          <button type="button" class="btn small" id="labelBtn" onclick="toggleLabelDrop()">事件类型</button>
+          <button type="button" class="filter-select" id="labelBtn" onclick="toggleLabelDrop()"><span id="labelBtnText">全部事件类型</span><span class="caret">▾</span></button>
           <div class="filter-pop hidden" id="labelPop">
             <div class="filter-pop-title">事件类型（可多选）</div>
             <div id="labelOptions" class="filter-opts"></div>
@@ -80,40 +94,10 @@
           <button class="btn small" onclick="setDateRange('30d')">近一月</button>
           <button class="btn small" onclick="setDateRange('all')">全部</button>
         </div>
-        <div class="spacer"></div>
-        <button class="btn primary" onclick="loadRecordings(1)">查询</button>
       </div>
       <div class="grid library" id="recGrid"></div>
       <div id="recEmpty" class="empty hidden">暂无录像</div>
       <div class="pager" id="recPager"></div>
-    </section>
-
-    <!-- 手动导出 -->
-    <section class="page hidden" id="page-export">
-      <div class="grid two">
-        <div class="card">
-          <h3>手动选择时段导出</h3>
-          <p class="muted">从摄像头 TF 卡回放指定日期、指定时间段的录像，保存为手动时段片段。</p>
-          <div class="form-row"><label>日期</label><input type="date" id="exDate" class="input"></div>
-          <div class="form-row"><label>开始时间</label><input type="time" id="exStart" class="input" value="00:00"></div>
-          <div class="form-row"><label>结束时间</label><input type="time" id="exEnd" class="input" value="23:59"></div>
-          <div class="quick-row">
-            <button class="btn small" onclick="setExportPreset('00:00','12:00')">上午</button>
-            <button class="btn small" onclick="setExportPreset('12:00','23:59')">下午</button>
-          </div>
-          <button class="btn primary wide" onclick="submitRangeExport()">开始导出</button>
-          <p class="hint">提示：16GB TF 卡约只能保留最近 16 小时录像，超出保留范围的时段可能无法拉取或只有部分内容。2 倍速下载约需录像时长的一半。</p>
-        </div>
-        <div class="card">
-          <h3>导出说明</h3>
-          <ul class="tips">
-            <li>事件片段自动保存在 <code>events/</code>，手动时段保存在 <code>recordings/</code>，目录分开。</li>
-            <li>同一时间窗内的多个事件会合并为一次下载，避免重复拉流；新事件让时间窗变长时，会自动替换旧的较短片段。</li>
-            <li>下载任务串行执行，可在“任务中心”查看进度、筛选或重试。</li>
-            <li>原始文件为 HEVC(H.265)。若浏览器无法直接播放，可在播放器中点“生成兼容预览”转 720p H.264，或在设置中开启自动生成预览。</li>
-          </ul>
-        </div>
-      </div>
     </section>
 
     <!-- 任务中心 -->
@@ -163,6 +147,7 @@
           <tbody id="taskRows"></tbody>
         </table>
       </div>
+      <div class="pager" id="taskPager"></div>
     </section>
 
     <!-- 设置 -->
@@ -196,26 +181,29 @@
             <p class="hint">设置后打开平台需先输入密码才能查看录像；忘记密码可在 NAS 上删除 <code>data/config.json</code> 中的 <code>auth</code> 字段后重启容器。</p>
           </div>
         </div>
-        <div class="card">
-          <h3>事件自动导出</h3>
-          <div class="form-row"><label>启用自动轮询</label><input type="checkbox" id="stEvEnabled"></div>
-          <div class="form-row"><label>轮询间隔（分钟）</label><input type="number" id="stEvInterval" min="1" class="input"></div>
-          <div class="form-row"><label>回看天数</label><input type="number" id="stEvDays" min="1" max="14" class="input"></div>
-          <div class="form-row"><label>片段前/后余量（秒）</label>
-            <div class="inline"><input type="number" id="stPadB" min="0" class="input small-input"><input type="number" id="stPadA" min="0" class="input small-input"></div>
+        <div class="stack">
+          <div class="card">
+            <h3>事件自动导出</h3>
+            <div class="form-row"><label>启用自动轮询</label><input type="checkbox" id="stEvEnabled"></div>
+            <div class="form-row"><label>轮询间隔（分钟）</label><input type="number" id="stEvInterval" min="1" class="input"></div>
+            <div class="form-row"><label>回看天数</label><input type="number" id="stEvDays" min="1" max="14" class="input"></div>
+            <div class="form-row"><label>片段前/后余量（秒）</label>
+              <div class="inline"><input type="number" id="stPadB" min="0" class="input small-input"><input type="number" id="stPadA" min="0" class="input small-input"></div>
+            </div>
+            <div class="form-row"><label>合并间隔（秒）</label><input type="number" id="stMergeGap" min="0" class="input"></div>
+            <div class="form-row"><label>事件片段自动转预览</label><input type="checkbox" id="stAutoPreview"></div>
           </div>
-          <div class="form-row"><label>合并间隔（秒）</label><input type="number" id="stMergeGap" min="0" class="input"></div>
-          <div class="form-row"><label>事件片段自动转预览</label><input type="checkbox" id="stAutoPreview"></div>
-          <div class="divider"></div>
-          <h3>存储与下载</h3>
-          <div class="form-row"><label>事件片段目录</label><input id="stDirEvents" class="input"></div>
-          <div class="form-row"><label>录像目录</label><input id="stDirRec" class="input"></div>
-          <div class="form-row"><label>VOD 倍速</label>
-            <select id="stSpeed" class="input"><option value="1">1x</option><option value="2">2x</option></select>
+          <div class="card">
+            <h3>存储与下载</h3>
+            <div class="form-row"><label>事件片段目录</label><input id="stDirEvents" class="input"></div>
+            <div class="form-row"><label>录像目录</label><input id="stDirRec" class="input"></div>
+            <div class="form-row"><label>VOD 倍速</label>
+              <select id="stSpeed" class="input"><option value="1">1x</option><option value="2">2x</option></select>
+            </div>
+            <div class="form-row"><label>保留天数（0 不限）</label><input type="number" id="stKeepDays" min="0" class="input" placeholder="如 30"></div>
+            <div class="form-row"><label>空间上限 GB（0 不限）</label><input type="number" id="stKeepGB" min="0" step="1" class="input" placeholder="如 100"></div>
+            <p class="hint">超过保留天数或总占用超过上限时，自动删除最旧录像（含缩略图与预览），任一条件触发即执行。</p>
           </div>
-          <div class="form-row"><label>保留天数（0 不限）</label><input type="number" id="stKeepDays" min="0" class="input" placeholder="如 30"></div>
-          <div class="form-row"><label>空间上限 GB（0 不限）</label><input type="number" id="stKeepGB" min="0" step="1" class="input" placeholder="如 100"></div>
-          <p class="hint">超过保留天数或总占用超过上限时，自动删除最旧录像（含缩略图与预览），任一条件触发即执行。</p>
         </div>
       </div>
       <div class="grid two" style="margin-top:16px">
@@ -278,7 +266,7 @@
   <!-- 平台访问密码登录 -->
   <div id="loginOverlay" class="login-overlay hidden">
     <div class="login-card">
-      <img class="logo" src="/static/logo.png?v=1.5.2" alt="神眸">
+      <img class="logo" src="/static/logo.png?v=1.5.3" alt="神眸">
       <h2>神眸录像归档</h2>
       <p class="muted small">请输入平台访问密码</p>
       <input id="loginPass" type="password" class="input login-input" placeholder="平台访问密码" autocomplete="current-password"
@@ -290,6 +278,6 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=1.5.2"></script>
+  <script src="/static/app.js?v=1.5.3"></script>
 </body>
 </html>

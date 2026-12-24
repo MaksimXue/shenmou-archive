@@ -12,6 +12,9 @@ const state = {
   previewTaskId: null,
   timers: {},
   tasks: [],
+  taskPage: 1,
+  taskPageSize: 20,
+  taskTotal: 0,
   authed: true,
   serviceEnabled: true,
   authEnabled: false,
@@ -168,7 +171,6 @@ function switchTab(tab) {
   if (tab === 'library') loadRecordings();
   if (tab === 'tasks') loadTasks();
   if (tab === 'settings') loadSettings();
-  if (tab === 'export') initExportDefaults();
 }
 
 /* ---------- overview ---------- */
@@ -291,12 +293,20 @@ async function testDevice(fromSettings = false) {
 }
 
 /* ---------- library ---------- */
+function initLibraryDefaults() {
+  if (!$('dateFrom').value && !$('dateTo').value) {
+    $('dateFrom').value = todayStr(0);
+    $('dateTo').value = todayStr(0);
+  }
+}
 document.querySelectorAll('#kindFilter .seg').forEach(b => b.addEventListener('click', () => {
   document.querySelectorAll('#kindFilter .seg').forEach(x => x.classList.remove('active'));
   b.classList.add('active');
   state.kind = b.dataset.kind;
   loadRecordings(1);
 }));
+$('dateFrom').addEventListener('change', () => loadRecordings(1));
+$('dateTo').addEventListener('change', () => loadRecordings(1));
 document.addEventListener('click', e => {
   const drop = $('labelDrop');
   if (drop && !drop.classList.contains('hidden') && !drop.contains(e.target)) {
@@ -332,9 +342,9 @@ function applyLabels() {
 function updateLabelBtn() {
   const show = state.kind !== 'range';
   $('labelDrop').classList.toggle('hidden', !show);
-  $('labelBtn').textContent = state.labels.length ? '事件类型 (' + state.labels.length + ')' : '事件类型';
-  if (state.labels.length) $('labelBtn').classList.add('primary');
-  else $('labelBtn').classList.remove('primary');
+  const n = state.labels.length;
+  $('labelBtnText').textContent = n ? '事件类型 (' + n + ')' : '全部事件类型';
+  $('labelBtn').classList.toggle('active', n > 0);
 }
 function setDateRange(mode) {
   if (mode === 'all') { $('dateFrom').value = ''; $('dateTo').value = ''; }
@@ -612,15 +622,18 @@ async function submitRangeExport() {
 }
 
 /* ---------- tasks ---------- */
-['tfType', 'tfStatus', 'tfRange'].forEach(id => $(id).addEventListener('change', () => loadTasks()));
+['tfType', 'tfStatus', 'tfRange'].forEach(id => $(id).addEventListener('change', () => loadTasks(1)));
 $('tfQ').addEventListener('input', () => {
   clearTimeout(state._tfT);
-  state._tfT = setTimeout(() => loadTasks(), 350);
+  state._tfT = setTimeout(() => loadTasks(1), 350);
 });
 
-async function loadTasks() {
+async function loadTasks(page) {
+  const p = page || state.taskPage || 1;
+  state.taskPage = p;
   const params = new URLSearchParams();
-  params.set('limit', '100');
+  params.set('limit', String(state.taskPageSize));
+  params.set('offset', String((p - 1) * state.taskPageSize));
   params.set('type', $('tfType').value);
   params.set('status', $('tfStatus').value);
   params.set('range', $('tfRange').value);
@@ -629,10 +642,26 @@ async function loadTasks() {
   try {
     const d = await api('/api/tasks?' + params.toString());
     state.tasks = d.items || [];
+    state.taskTotal = d.total || 0;
     renderTasks();
+    renderTaskPager();
   } catch (e) { /* ignore */ }
   loadScanStatus();
 }
+function renderTaskPager() {
+  const pages = Math.max(1, Math.ceil(state.taskTotal / state.taskPageSize));
+  if (state.taskPage > pages) { loadTasks(pages); return; }
+  $('taskPager').innerHTML = `
+    <span>共 ${state.taskTotal} 条 · 第 ${state.taskPage} / ${pages} 页</span>
+    <select id="taskPageSize" class="input small-sel" onchange="changeTaskPageSize(this.value)">
+      <option value="20" ${state.taskPageSize === 20 ? 'selected' : ''}>20 / 页</option>
+      <option value="50" ${state.taskPageSize === 50 ? 'selected' : ''}>50 / 页</option>
+      <option value="100" ${state.taskPageSize === 100 ? 'selected' : ''}>100 / 页</option>
+    </select>
+    <button class="btn small" onclick="loadTasks(${state.taskPage - 1})" ${state.taskPage <= 1 ? 'disabled' : ''}>上一页</button>
+    <button class="btn small" onclick="loadTasks(${state.taskPage + 1})" ${state.taskPage >= pages ? 'disabled' : ''}>下一页</button>`;
+}
+function changeTaskPageSize(v) { state.taskPageSize = Number(v) || 20; loadTasks(1); }
 async function loadScanStatus() {
   try {
     const sc = await api('/api/scan/status');
@@ -842,10 +871,11 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') closePlayer(
 
 /* init */
 (async function init() {
+  initLibraryDefaults();
   initExportDefaults();
   const ok = await checkAuth();
   if (!ok) return;
   const initialTab = (location.hash || '').replace('#', '');
-  if (['overview', 'library', 'export', 'tasks', 'settings'].includes(initialTab)) switchTab(initialTab);
+  if (['overview', 'library', 'tasks', 'settings'].includes(initialTab)) switchTab(initialTab);
   else loadOverview();
 })();
