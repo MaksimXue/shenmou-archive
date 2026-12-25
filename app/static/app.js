@@ -446,7 +446,7 @@ async function loadRecordings(page) {
           <div class="rec-actions">
             <button class="btn small primary" onclick="openPlayer(${r.id})">${ICON.play}播放</button>
             <a class="btn small" href="${r.download_url}" download>${ICON.download}下载</a>
-            <button class="btn small fav-btn ${r.locked ? 'active' : ''}" data-rid="${r.id}" onclick="toggleLock(${r.id}, ${r.locked ? 'true' : 'false'}, this)">${heartIcon(r.locked)}收藏</button>
+            <button class="btn small fav-btn ${r.locked ? 'active' : ''}" data-rid="${r.id}" onclick="toggleLock(${r.id}, this)">${heartIcon(r.locked)}收藏</button>
             <button class="btn small rec-more-btn" onclick="openRecMenu(event, ${r.id})">${ICON.more}更多</button>
           </div>
         </div>
@@ -527,22 +527,23 @@ function applyFavButton(btn, on, animate) {
     btn.classList.add('pop');
   }
 }
-async function toggleLock(id, current, btn) {
+async function toggleLock(id, btn) {
   const rec = state.currentRec && state.currentRec.id === id ? state.currentRec : null;
   const item = (state.recItems || []).find(x => x.id === id) || null;
-  const cur = (typeof current === 'boolean') ? current : (rec ? !!rec.locked : !!(item && item.locked));
-  const next = !cur;
-  const cardBtn = (btn && btn.classList && btn.classList.contains('fav-btn'))
+  const gridBtn = (btn && btn.classList && btn.classList.contains('fav-btn') && btn.closest('.rec-card'))
     ? btn
     : document.querySelector('.fav-btn[data-rid="' + id + '"]');
   const playerBtn = (rec && !$('playerModal').classList.contains('hidden')) ? $('playerLockBtn') : null;
+  // 始终读取实时状态（不再使用渲染时写死在 onclick 里的旧值），保证连续点击正常切换
+  const cur = rec ? !!rec.locked : (item ? !!item.locked : (gridBtn ? gridBtn.classList.contains('active') : false));
+  const next = !cur;
   // 「查看收藏」筛选下取消收藏：该条不再符合筛选条件，界面即时淡出并刷新列表
   const removing = state.lockedOnly && !next && state.tab === 'library';
-  const cardEl = cardBtn ? cardBtn.closest('.rec-card') : null;
+  const cardEl = gridBtn ? gridBtn.closest('.rec-card') : null;
   // 先立即更新界面并播放动画（乐观更新），失败再回滚
   if (rec) rec.locked = next;
   if (item) item.locked = next;
-  applyFavButton(cardBtn, next, true);
+  applyFavButton(gridBtn, next, true);
   if (playerBtn) applyFavButton(playerBtn, next, true);
   if (removing && cardEl) cardEl.classList.add('rec-card-out');
   try {
@@ -552,7 +553,7 @@ async function toggleLock(id, current, btn) {
   } catch (e) {
     if (rec) rec.locked = cur;
     if (item) item.locked = cur;
-    applyFavButton(cardBtn, cur, false);
+    applyFavButton(gridBtn, cur, false);
     if (playerBtn) applyFavButton(playerBtn, cur, false);
     if (cardEl) cardEl.classList.remove('rec-card-out');
     toast(e.message);
@@ -574,7 +575,7 @@ async function editNote(id) {
     loadRecordings();
   } catch (e) { toast(e.message); }
 }
-function togglePlayerLock() { if (state.currentRec) toggleLock(state.currentRec.id, !!state.currentRec.locked); }
+function togglePlayerLock() { if (state.currentRec) toggleLock(state.currentRec.id); }
 function editPlayerNote() { if (state.currentRec) editNote(state.currentRec.id); }
 
 /* ---------- read-only share ---------- */
