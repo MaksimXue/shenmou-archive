@@ -15,7 +15,7 @@
 | 事件自动导出 | 定时轮询事件列表 → 保存抓拍图与 `events.json` → 合并同一时间窗 → 下载为带声音 MP4；新事件使时间窗变长时自动替换并删除旧的较短片段；瞬时错误自动重试（次数可配置）；转码预览独立线程，不阻塞扫描与下载；可开启下载后自动生成兼容预览 |
 | 时间轴 | 按日期查看事件抓拍图与时间线，可直接定位播放对应事件片段或手动时段 |
 | 收藏与备注 | 录像卡片与播放器支持收藏（心形按钮）和备注，收藏项不会被自动保留策略删除 |
-| 只读分享链接 | 生成带有效期的 HMAC 签名链接，对方无需平台密码即可只读查看、播放与下载；设置页可管理链接列表、访问情况、单独改有效期/取消 |
+| 只读分享链接 | 分享弹窗可选 1 天 / 7 天 / 30 天 / 365 天 / 永久有效，可设置 4 位查看码（对方打开链接需先输入查看码）；对方无需平台密码即可只读查看、播放与下载；设置页可管理链接列表、访问情况、取消或删除 |
 | 日志与诊断 | 设置页可查看最近运行日志并导出脱敏诊断包（版本、配置、任务、日志） |
 | PWA | 支持添加到手机主屏幕，带图标与离线壳 |
 | 启动对账 | 启动时核对数据库与磁盘，标记文件丢失记录并提示未登记孤儿文件，可在概览页确认清理 |
@@ -235,15 +235,17 @@ cd service
 | PUT | `/api/recordings/{id}/meta` | 设置收藏与备注 `{locked, note}` |
 | GET | `/api/reconcile` | 最近一次启动对账结果（丢失记录 / 孤儿文件） |
 | POST | `/api/reconcile/clean-orphans`、`/api/reconcile/remove-missing` | 清理未登记文件 / 清理文件丢失记录 |
-| POST | `/api/share/create` | 生成只读分享链接 `{scope, rid, days, date_from, date_to, kind, labels}`（有效期 1–30 天） |
-| GET | `/api/share/links` | 分享链接列表（有效期、状态、访问次数、最近访问，含 url） |
+| POST | `/api/share/create` | 生成只读分享链接 `{scope, rid, days, code, date_from, date_to, kind, labels, locked}`（`days` 可选 1/7/30/365，0 为永久有效；`code` 为查看码，可留空） |
+| GET | `/api/share/links` | 分享链接列表（有效期、查看码、状态、访问次数、最近访问，含 url） |
 | PUT | `/api/share/links/{id}` | 修改单条分享链接 `{days / expires_at, revoked, note}` |
 | DELETE | `/api/share/links/{id}` | 删除单条分享记录（链接同步失效） |
 | POST | `/api/share/revoke` | 撤销全部分享链接（旧链接立即失效） |
+| POST | `/api/share/delete-all` | 删除全部分享链接记录（链接立即失效） |
 | GET | `/api/logs?lines=`、`/api/diagnostics` | 最近运行日志 / 下载脱敏诊断包（zip） |
 | GET | `/manifest.webmanifest`、`/sw.js` | PWA 清单与 Service Worker |
-| GET | `/share/{token}`、`/api/share/data?share=` | 只读分享页与分享数据（无需平台密码） |
-| GET | `/api/share/stream/{id}`、`preview-stream/{id}`、`download/{id}`、`thumb/{id}` | 分享范围内的播放/下载/缩略图（需携带 `share` 令牌） |
+| GET | `/share/{token}`、`/api/share/data?share=&code=` | 只读分享页与分享数据（无需平台密码；设置查看码时需带 `code`） |
+| GET | `/api/share/meta?share=`、`POST /api/share/verify` | 查询分享是否需要查看码 / 校验查看码 |
+| GET | `/api/share/stream/{id}`、`preview-stream/{id}`、`download/{id}`、`thumb/{id}` | 分享范围内的播放/下载/缩略图（需携带 `share` 令牌，有查看码时还需 `code`） |
 
 ## 故障排查
 

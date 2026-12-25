@@ -18,7 +18,11 @@ const state = {
   taskPageSize: 20,
   taskTotal: 0,
   shareToken: '',
+  shareCode: '',
   shareItems: [],
+  shareDraft: null,
+  shareResult: null,
+  shareLinks: [],
   authed: true,
   serviceEnabled: true,
   authEnabled: false,
@@ -106,7 +110,7 @@ async function api(path, opts = {}) {
   const ct = r.headers.get('content-type') || '';
   let data = null;
   if (ct.includes('json')) data = await r.json();
-  if (r.status === 401 && !path.startsWith('/api/auth/')) {
+  if (r.status === 401 && !path.startsWith('/api/auth/') && !path.startsWith('/api/share/')) {
     showLogin();
     const err = new Error('需要登录');
     err.auth = true;
@@ -429,7 +433,6 @@ async function loadRecordings(page) {
       const kindBadge = r.kind === 'event' ? '<span class="badge blue">事件片段</span>' : (r.kind === 'full' ? '<span class="badge purple">全天录像</span>' : '<span class="badge orange">手动时段</span>');
       const labels = (r.labels || []).map(l => `<span class="badge gray">${esc(l)}</span>`).join('');
       const partialBadge = r.partial ? '<span class="badge orange">部分</span>' : '';
-      const lockBadge = r.locked ? '<span class="badge blue">已收藏</span>' : '';
       const missingBadge = r.missing || !r.existing ? '<span class="badge red">文件丢失</span>' : '';
       const noteLine = r.note ? `<div class="rec-note muted small" title="${esc(r.note)}">备注：${esc(r.note)}</div>` : '';
       const thumb = r.thumb_url ? `<img src="${r.thumb_url}" loading="lazy" alt="">` : `<span>${r.kind === 'event' ? '事件片段' : '录像'}</span>`;
@@ -437,13 +440,13 @@ async function loadRecordings(page) {
         <div class="rec-thumb" onclick="openPlayer(${r.id})">${thumb}<div class="play-hint"><span>点击播放</span></div></div>
         <div class="rec-body">
           <div class="rec-title-row">${kindBadge}<div class="rec-title" title="${esc(r.title)}">${esc(recDisplayName(r))}</div></div>
-          <div class="rec-meta rec-labels">${labels}${partialBadge}${lockBadge}${missingBadge}</div>
+          <div class="rec-meta rec-labels">${labels}${partialBadge}${missingBadge}</div>
           <div class="rec-meta"><span>${fmtDur(r.duration)}</span><span>·</span><span>${fmtBytes(r.size)}</span>${r.width ? `<span>·</span><span>${r.width}×${r.height}</span>` : ''}${r.has_preview ? '<span class="badge green">已转码预览</span>' : ''}</div>
           ${noteLine}
           <div class="rec-actions">
             <button class="btn small primary" onclick="openPlayer(${r.id})">${ICON.play}播放</button>
             <a class="btn small" href="${r.download_url}" download>${ICON.download}下载</a>
-            <button class="btn small fav-btn ${r.locked ? 'active' : ''}" onclick="toggleLock(${r.id}, ${r.locked ? 'true' : 'false'})">${heartIcon(r.locked)}${r.locked ? '已收藏' : '收藏'}</button>
+            <button class="btn small fav-btn ${r.locked ? 'active' : ''}" onclick="toggleLock(${r.id}, ${r.locked ? 'true' : 'false'})">${heartIcon(r.locked)}收藏</button>
             <button class="btn small rec-more-btn" onclick="openRecMenu(event, ${r.id})">${ICON.more}更多</button>
           </div>
         </div>
@@ -545,34 +548,154 @@ function togglePlayerLock() { if (state.currentRec) toggleLock(state.currentRec.
 function editPlayerNote() { if (state.currentRec) editNote(state.currentRec.id); }
 
 /* ---------- read-only share ---------- */
-async function createShareLink(body) {
+function shareTargetName(rec) {
+  if (!rec) return '录像';
+  return recDisplayName(rec) + '.mp4';
+}
+function openShareDialog(opts) {
+  state.shareDraft = {
+    scope: opts.scope,
+    bodyBase: opts.bodyBase || { scope: opts.scope },
+    targetText: opts.targetText || '录像',
+    days: 7,
+    needCode: false,
+    code: '',
+  };
+  state.shareResult = null;
+  $('shareTargetText').textContent = state.shareDraft.targetText;
+  $('shareCreateStep1').classList.remove('hidden');
+  $('shareCreateStep2').classList.add('hidden');
+  setShareDays(7);
+  setShareNeedCode(false);
+  $('shareCreateModal').classList.remove('hidden');
+}
+function closeShareCreate() { $('shareCreateModal').classList.add('hidden'); }
+function setShareDays(days) {
+  if (!state.shareDraft) return;
+  state.shareDraft.days = Number(days) || 0;
+  document.querySelectorAll('#shareDaysOpts button').forEach(b => {
+    b.classList.toggle('active', Number(b.dataset.days) === state.shareDraft.days);
+  });
+}
+function genShareCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+  let s = '';
+  for (let i = 0; i < 4; i++) s += chars.charAt(Math.floor(Math.random() * chars.length));
+  return s;
+}
+function setShareNeedCode(need) {
+  if (!state.shareDraft) return;
+  state.shareDraft.needCode = !!need;
+  document.querySelectorAll('#shareCodeOpts button').forEach(b => {
+    b.classList.toggle('active', (b.dataset.need === '1') === state.shareDraft.needCode);
+  });
+  if (state.shareDraft.needCode && !state.shareDraft.code) state.shareDraft.code = genShareCode();
+  $('shareCodeText').textContent = state.shareDraft.code || '----';
+  $('shareCodeRow').classList.toggle('hidden', !state.shareDraft.needCode);
+}
+function regenShareCode() {
+  if (!state.shareDraft) return;
+  state.shareDraft.code = genShareCode();
+  $('shareCodeText').textContent = state.shareDraft.code;
+}
+async function submitShareCreate() {
+  const d = state.shareDraft;
+  if (!d) return;
+  const btn = $('shareCreateBtn');
+  btn.disabled = true;
   try {
+    const body = Object.assign({}, d.bodyBase, { days: d.days, code: d.needCode ? d.code : '' });
     const r = await api('/api/share/create', { method: 'POST', body: JSON.stringify(body) });
-    prompt(`只读分享链接（有效期 ${r.days} 天，无需平台密码）：`, r.url);
-  } catch (e) { toast(e.message); }
+    state.shareResult = { url: r.url, code: r.code || '', days: r.days || 0, permanent: !!r.permanent, targetText: d.targetText };
+    $('shareSuccessExp').textContent = (r.permanent || !r.days) ? '永久有效' : (r.days + '天有效');
+    let html = `我用神眸录像归档给你分享了「${esc(d.targetText)}」，点击链接或复制整段内容，打开浏览器即可查看。<br>链接：<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.url)}</a>`;
+    if (r.code) html += `<br>查看码：<strong>${esc(r.code)}</strong>`;
+    $('shareResultBox').innerHTML = html;
+    $('shareCopyBtn').textContent = r.code ? '复制链接及查看码' : '复制链接';
+    $('shareCreateStep1').classList.add('hidden');
+    $('shareCreateStep2').classList.remove('hidden');
+    loadShareStats();
+    if (!$('shareModal').classList.contains('hidden')) refreshShareManager();
+  } catch (e) {
+    if (!e.auth) toast(e.message, 4000);
+  } finally {
+    btn.disabled = false;
+  }
+}
+function shareResultText(r) {
+  if (!r) return '';
+  if (!r.code) return r.url;
+  return `我用神眸录像归档给你分享了「${r.targetText}」，点击链接或复制整段内容，打开浏览器即可查看。\n链接：${r.url}\n查看码：${r.code}`;
+}
+function copyText(text, label) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(() => toast((label || '内容') + '已复制'), () => prompt('复制内容：', text));
+  } else {
+    prompt('复制内容：', text);
+  }
+}
+function copyShareResult() {
+  const r = state.shareResult;
+  if (!r) return;
+  copyText(shareResultText(r), $('shareCopyBtn').textContent);
 }
 function shareRecording() {
-  if (!state.currentRec) return;
-  createShareLink({ scope: 'recording', rid: state.currentRec.id, days: 7 });
+  const rec = state.currentRec;
+  if (!rec) return;
+  openShareDialog({
+    scope: 'recording',
+    bodyBase: { scope: 'recording', rid: rec.id },
+    targetText: shareTargetName(rec),
+  });
 }
 function shareRecordingById(id) {
-  createShareLink({ scope: 'recording', rid: id, days: 7 });
+  const rec = (state.recItems || []).find(x => x.id === id) || null;
+  openShareDialog({
+    scope: 'recording',
+    bodyBase: { scope: 'recording', rid: id },
+    targetText: rec ? shareTargetName(rec) : ('录像 #' + id + '.mp4'),
+  });
 }
 function shareCurrentFilter() {
-  const body = {
-    scope: 'library', days: 7,
-    date_from: $('dateFrom').value || null,
-    date_to: $('dateTo').value || null,
-    kind: state.kind === 'all' ? null : state.kind,
-    labels: state.labels.length ? state.labels.join(',') : null,
-  };
-  createShareLink(body);
+  const parts = [];
+  const df = $('dateFrom').value, dt = $('dateTo').value;
+  if (df || dt) parts.push((df || '…') + ' 至 ' + (dt || '…'));
+  if (state.kind === 'event') parts.push('事件片段');
+  else if (state.kind === 'range') parts.push('手动时段');
+  if (state.lockedOnly) parts.push('已收藏');
+  if (state.kind !== 'range' && state.labels.length) parts.push(state.labels.join('+'));
+  const suffix = parts.length ? '（' + parts.join('，') + '）' : '';
+  openShareDialog({
+    scope: 'library',
+    bodyBase: {
+      scope: 'library',
+      date_from: df || null,
+      date_to: dt || null,
+      kind: state.kind === 'all' ? null : state.kind,
+      labels: state.labels.length ? state.labels.join(',') : null,
+      locked: state.lockedOnly ? 1 : null,
+    },
+    targetText: '筛选结果' + suffix + ' 共 ' + (state.total || 0) + ' 条录像',
+  });
+}
+function isShareActive(it, now) {
+  const exp = Number(it.expires_at || 0);
+  return !it.revoked && it.active !== false && (exp === 0 || exp > now);
 }
 async function revokeShares() {
   if (!confirm('确定撤销全部分享链接吗？已发出的只读链接会立即失效。')) return;
   try {
     const r = await api('/api/share/revoke', { method: 'POST', body: '{}' });
     toast(`已撤销全部 ${r.revoked || 0} 条分享链接`);
+    loadShareStats();
+    if (!$('shareModal').classList.contains('hidden')) refreshShareManager();
+  } catch (e) { toast(e.message); }
+}
+async function deleteAllShares() {
+  if (!confirm('确定删除全部分享链接吗？所有分享记录将被清除，已发出的链接立即失效。')) return;
+  try {
+    const r = await api('/api/share/delete-all', { method: 'POST', body: '{}' });
+    toast(`已删除全部 ${r.deleted || 0} 条分享链接`);
     loadShareStats();
     if (!$('shareModal').classList.contains('hidden')) refreshShareManager();
   } catch (e) { toast(e.message); }
@@ -597,22 +720,23 @@ async function refreshShareManager() {
     const d = await api('/api/share/links');
     const items = d.items || [];
     const now = d.server_time || Math.floor(Date.now() / 1000);
-    $('shareModalSub').textContent = `共 ${items.length} 条链接，有效 ${items.filter(x => x.active && x.expires_at > now).length} 条`;
+    $('shareModalSub').textContent = `共 ${items.length} 条链接，有效 ${items.filter(x => isShareActive(x, now)).length} 条`;
     const rows = items.map(it => {
-      const active = it.active && it.expires_at > now;
+      const active = isShareActive(it, now);
       const status = active ? '<span class="badge green">有效</span>'
         : (it.revoked ? '<span class="badge gray">已取消</span>' : '<span class="badge orange">已过期</span>');
       const visitText = `${it.visits || 0} 次<br><span class="muted small">${it.last_visit_at ? fmtTs(it.last_visit_at) : '未访问'}</span>`;
-      const daysLeft = Math.max(0, Math.ceil((it.expires_at - now) / 86400));
+      const permanent = !Number(it.expires_at || 0);
+      const daysLeft = permanent ? 0 : Math.max(0, Math.ceil((Number(it.expires_at) - now) / 86400));
+      const expText = permanent ? '永久有效' : (fmtTs(it.expires_at) + '<br><span class="muted small">' + (active ? '剩余 ' + daysLeft + ' 天' : '-') + '</span>');
       return `<tr>
         <td>#${it.id}</td>
-        <td><div title="${esc(it.url || '')}">${esc(shareScopeText(it))}</div><div class="share-link-url">${esc(it.url || '')}</div></td>
-        <td>${fmtTs(it.expires_at)}<br><span class="muted small">${active ? '剩余 ' + daysLeft + ' 天' : '-'}</span></td>
+        <td><div title="${esc(it.url || '')}">${esc(shareScopeText(it))}</div><div class="share-link-url">${esc(it.url || '')}</div>${it.code ? `<div class="muted small">查看码：<strong>${esc(it.code)}</strong></div>` : ''}</td>
+        <td>${expText}</td>
         <td>${visitText}</td>
         <td>${status}</td>
         <td class="ops">
-          ${it.url ? `<button class="btn small" onclick="copyShareUrl(${it.id})">复制</button>` : ''}
-          <button class="btn small" onclick="editShareDays(${it.id}, ${it.expires_at})">改有效期</button>
+          ${it.url ? `<button class="btn small" onclick="copyShareUrl(${it.id})">复制链接</button>` : ''}
           ${it.revoked ? '' : `<button class="btn small danger" onclick="revokeOneShare(${it.id})">取消</button>`}
           <button class="btn small danger" onclick="deleteShareLink(${it.id})">删除</button>
         </td>
@@ -625,24 +749,7 @@ async function refreshShareManager() {
 function copyShareUrl(id) {
   const it = (state.shareLinks || []).find(x => x.id === id);
   if (!it || !it.url) return;
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(it.url).then(() => toast('链接已复制'), () => prompt('复制链接：', it.url));
-  } else {
-    prompt('复制链接：', it.url);
-  }
-}
-async function editShareDays(id, oldExp) {
-  const oldDays = Math.max(1, Math.round((oldExp - Date.now() / 1000) / 86400));
-  const val = prompt('设置新的有效期（从现在起多少天，1–365）：', oldDays > 0 ? oldDays : 7);
-  if (val === null) return;
-  const days = parseInt(val, 10);
-  if (!days || days < 1 || days > 365) return toast('请输入 1–365 之间的天数');
-  try {
-    await api('/api/share/links/' + id, { method: 'PUT', body: JSON.stringify({ days }) });
-    toast('有效期已更新');
-    refreshShareManager();
-    loadShareStats();
-  } catch (e) { toast(e.message); }
+  copyText(it.url, '链接');
 }
 async function revokeOneShare(id) {
   if (!confirm('确定取消这条分享链接吗？对方将立即无法访问。')) return;
@@ -675,8 +782,14 @@ async function refreshLogs() {
     box.scrollTop = box.scrollHeight;
   } catch (e) { $('logText').textContent = '读取日志失败：' + e.message; }
 }
+function shareQuery() {
+  let q = '?share=' + encodeURIComponent(state.shareToken);
+  if (state.shareCode) q += '&code=' + encodeURIComponent(state.shareCode);
+  return q;
+}
 function enterShareMode(token) {
   state.shareToken = token;
+  state.shareCode = '';
   state.authed = true;
   document.querySelector('.topbar').classList.add('hidden');
   const mainEl = document.querySelector('main.container');
@@ -684,17 +797,50 @@ function enterShareMode(token) {
   document.querySelectorAll('.page').forEach(p => p.classList.add('hidden'));
   $('page-share').classList.remove('hidden');
   $('logoutBtn').classList.add('hidden');
-  loadShare();
+  initShareAccess();
+}
+async function initShareAccess() {
+  $('shareGate').classList.add('hidden');
+  $('shareGrid').classList.add('hidden');
+  $('shareEmpty').classList.add('hidden');
+  try {
+    const meta = await api('/api/share/meta?share=' + encodeURIComponent(state.shareToken));
+    if (meta.code_required) {
+      $('shareGate').classList.remove('hidden');
+      $('shareGateCode').value = '';
+      $('shareGateError').classList.add('hidden');
+      setTimeout(() => { try { $('shareGateCode').focus(); } catch (e) { } }, 80);
+      return;
+    }
+    loadShare();
+  } catch (e) {
+    $('shareEmpty').textContent = e.message || '分享链接无效或已过期';
+    $('shareEmpty').classList.remove('hidden');
+  }
+}
+async function submitShareCode() {
+  const code = $('shareGateCode').value.trim();
+  const err = $('shareGateError');
+  if (!code) { err.textContent = '请输入查看码'; err.classList.remove('hidden'); return; }
+  try {
+    await api('/api/share/verify', { method: 'POST', body: JSON.stringify({ share: state.shareToken, code }) });
+    state.shareCode = code;
+    $('shareGate').classList.add('hidden');
+    loadShare();
+  } catch (e) {
+    err.textContent = e.message || '查看码不正确';
+    err.classList.remove('hidden');
+  }
 }
 async function loadShare() {
-  const q = encodeURIComponent(state.shareToken);
   try {
-    const d = await api('/api/share/data?share=' + q);
+    const d = await api('/api/share/data' + shareQuery());
     state.shareItems = d.items || [];
-    $('shareSub').textContent = '只读访问 · 有效期至 ' + fmtTs(d.expires);
+    $('shareSub').textContent = (d.permanent || !d.expires) ? '只读访问 · 永久有效' : ('只读访问 · 有效期至 ' + fmtTs(d.expires));
     const grid = $('shareGrid');
-    if (!state.shareItems.length) { grid.innerHTML = ''; $('shareEmpty').classList.remove('hidden'); return; }
+    if (!state.shareItems.length) { grid.innerHTML = ''; grid.classList.add('hidden'); $('shareEmpty').classList.remove('hidden'); return; }
     $('shareEmpty').classList.add('hidden');
+    grid.classList.remove('hidden');
     grid.innerHTML = state.shareItems.map(r => {
       const kindBadge = r.kind === 'event' ? '<span class="badge blue">事件片段</span>' : '<span class="badge orange">手动时段</span>';
       const labels = (r.labels || []).map(l => `<span class="badge gray">${esc(l)}</span>`).join('');
@@ -867,7 +1013,7 @@ function updatePlayerControls(rec) {
     btn.disabled = false;
     return;
   }
-  $('playerLockBtn').innerHTML = heartIcon(rec.locked) + (rec.locked ? '已收藏' : '收藏');
+  $('playerLockBtn').innerHTML = heartIcon(rec.locked) + '收藏';
   btn.textContent = rec.has_preview ? '重新生成兼容预览 (720p H.264)' : '生成兼容预览 (720p H.264)';
   btn.disabled = false;
   del.disabled = !rec.has_preview;
@@ -1167,6 +1313,7 @@ async function loadSettings() {
       ? '当前状态：已启用平台访问密码（打开平台需先输入密码）。'
       : '当前状态：未设置密码，任何能访问该地址的人都可以打开平台。建议设置访问密码。';
     $('stAuthCurRow').classList.toggle('hidden', !state.authEnabled);
+    $('authBtn').textContent = state.authEnabled ? '修改密码' : '设置密码';
     $('stAuthCur').value = '';
     $('stAuthNew').value = '';
     $('stAuthConfirm').value = '';
@@ -1183,7 +1330,7 @@ async function loadShareStats() {
     const d = await api('/api/share/links');
     const items = d.items || [];
     const now = Math.floor(Date.now() / 1000);
-    const active = items.filter(x => x.active && parseInt(x.expires_at || 0) > now);
+    const active = items.filter(x => isShareActive(x, now));
     const visits = items.reduce((s, x) => s + (Number(x.visits) || 0), 0);
     const last = items.reduce((m, x) => Math.max(m, Number(x.last_visit_at) || 0), 0);
     $('shareStatActive').textContent = active.length + ' 条';
@@ -1310,7 +1457,9 @@ setInterval(() => {
   if (state.shareToken || document.hidden || !state.authed) return;
   if (state.tab === 'timeline') loadTimeline();
 }, 30000);
-document.addEventListener('keydown', e => { if (e.key === 'Escape') closePlayer(); });
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { closePlayer(); closeShareCreate(); closeShareManager(); }
+});
 
 /* init */
 (async function init() {

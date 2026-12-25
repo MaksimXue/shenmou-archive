@@ -46,6 +46,17 @@ def _verify_signature(cfg, token: str):
         return None
 
 
+def _expired(expires_at, now=None) -> bool:
+    """expires_at == 0 表示永久有效。"""
+    try:
+        exp = int(expires_at or 0)
+    except Exception:
+        exp = 0
+    if exp <= 0:
+        return False
+    return exp < int(now if now is not None else time.time())
+
+
 def parse_token(cfg, token: str):
     """校验签名与有效期；带 jti 的链接以数据库记录为准（支持改期/单独取消）。"""
     data = _verify_signature(cfg, token)
@@ -59,12 +70,14 @@ def parse_token(cfg, token: str):
             row = con.execute("SELECT * FROM share_links WHERE id=?", (int(jti),)).fetchone()
         finally:
             con.close()
-        if not row or int(row["revoked"] or 0) or int(row["expires_at"] or 0) < now:
+        if not row or int(row["revoked"] or 0) or _expired(row["expires_at"], now):
             return None
-        data["exp"] = int(row["expires_at"])
+        data["exp"] = int(row["expires_at"] or 0)
+        data["code"] = (row["code"] or "").strip()
         return data
-    if int(data.get("exp") or 0) < now:
+    if _expired(data.get("exp"), now):
         return None
+    data["code"] = data.get("code") or ""
     return data
 
 
@@ -80,16 +93,17 @@ def _target(payload):
     return t
 
 
-def create_link(cfg, payload: dict, expires_at: int, note: str = "") -> tuple:
-    """创建分享链接并写入 DB，返回 (id, token)。"""
+def create_link(cfg, payload: dict, expires_at: int, note: str = "", code: str = "") -> tuple:
+    """创建分享链接并写入 DB，返回 (id, token)。expires_at=0 表示永久有效。"""
     now = int(time.time())
     con = db.connect()
     try:
         cur = con.execute(
-            "INSERT INTO share_links(token,scope,target,note,created_at,expires_at,revoked) "
-            "VALUES(?,?,?,?,?,?,0)",
+            "INSERT INTO share_links(token,scope,target,note,created_at,expires_at,revoked,code) "
+            "VALUES(?,?,?,?,?,?,0,?)",
             ("", payload.get("scope") or "recording",
-             json.dumps(_target(payload), ensure_ascii=False), note[:120], now, int(expires_at)))
+             json.dumps(_target(payload), ensure_ascii=False), note[:120], now,
+             int(expires_at or 0), (code or "").strip()[:8]))
         jid = cur.lastrowid
         p = dict(payload)
         p["jti"] = jid
@@ -144,8 +158,10 @@ def list_links():
             d["target"] = json.loads(d.get("target") or "{}")
         except Exception:
             d["target"] = {}
-        d["expired"] = bool(int(d.get("expires_at") or 0) < now)
+        d["expired"] = _expired(d.get("expires_at"), now)
+        d["permanent"] = int(d.get("expires_at") or 0) <= 0
         d["active"] = bool(not int(d.get("revoked") or 0) and not d["expired"])
+        d["code"] = (d.get("code") or "").strip()
         d.pop("token", None)
         out.append(d)
     return out
@@ -196,6 +212,16 @@ def revoke_all():
     con = db.connect()
     try:
         cur = con.execute("UPDATE share_links SET revoked=1 WHERE revoked=0")
+        con.commit()
+        return cur.rowcount
+    finally:
+        con.close()
+
+
+def delete_all():
+    con = db.connect()
+    try:
+        cur = con.execute("DELETE FROM share_links")
         con.commit()
         return cur.rowcount
     finally:

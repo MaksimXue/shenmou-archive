@@ -6,14 +6,14 @@
   <title>神眸录像归档</title>
   <meta name="theme-color" content="#2563eb">
   <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="icon" type="image/png" href="/static/logo.png?v=1.7.1">
-  <link rel="apple-touch-icon" href="/static/icon-192.png?v=1.7.1">
-  <link rel="stylesheet" href="/static/style.css?v=1.7.1">
+  <link rel="icon" type="image/png" href="/static/logo.png?v=1.7.2">
+  <link rel="apple-touch-icon" href="/static/icon-192.png?v=1.7.2">
+  <link rel="stylesheet" href="/static/style.css?v=1.7.2">
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <img class="logo" src="/static/logo.png?v=1.7.1" alt="神眸">
+      <img class="logo" src="/static/logo.png?v=1.7.2" alt="神眸">
       <div>
         <div class="brand-title">神眸录像归档</div>
         <div class="brand-sub" id="brandSub">本地 NAS 录像服务</div>
@@ -94,7 +94,7 @@
           <button class="btn small" onclick="setDateRange('30d')">近一月</button>
           <button class="btn small" onclick="setDateRange('all')">全部</button>
         </div>
-        <button class="btn small fav-filter" id="favFilterBtn" onclick="toggleFavFilter()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1L12 21l7.7-7.6 1.1-1a5.5 5.5 0 0 0 0-7.8z"/></svg>收藏</button>
+        <button class="btn small fav-filter" id="favFilterBtn" onclick="toggleFavFilter()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1L12 21l7.7-7.6 1.1-1a5.5 5.5 0 0 0 0-7.8z"/></svg>查看收藏</button>
         <div class="spacer"></div>
         <button class="btn small" onclick="shareCurrentFilter()">分享当前筛选</button>
       </div>
@@ -198,7 +198,7 @@
           <div class="form-row"><label>新密码</label><input id="stAuthNew" type="password" class="input" placeholder="至少 4 位" autocomplete="new-password"></div>
           <div class="form-row"><label>确认新密码</label><input id="stAuthConfirm" type="password" class="input" autocomplete="new-password"></div>
           <p class="hint">设置后打开平台需先输入密码才能查看录像；连续失败 5 次将临时锁定当前设备 30 分钟。忘记密码可在 NAS 上删除 <code>data/config.json</code> 中的 <code>auth</code> 字段后重启容器。</p>
-          <div class="card-actions"><button class="btn" onclick="changePassword()">设置 / 修改密码</button></div>
+          <div class="card-actions"><button class="btn primary" id="authBtn" onclick="changePassword()">设置密码</button></div>
         </div>
       </div>
       <div class="grid two" style="margin-top:16px">
@@ -240,13 +240,13 @@
         </div>
         <div class="card">
           <h3>分享链接管理</h3>
-          <p class="hint" style="margin-top:0">只读分享链接无需平台密码即可查看、播放和下载；可查看访问情况、调整单条有效期或取消分享。修改平台密码后所有旧链接会失效。</p>
+          <p class="hint" style="margin-top:0">只读分享链接可设置有效期与查看码；对方无需平台密码即可查看、播放和下载。可查看访问情况、取消或删除分享。</p>
           <div class="kv">
             <div class="k">有效链接</div><div id="shareStatActive">-</div>
             <div class="k">累计访问</div><div id="shareStatVisits">-</div>
             <div class="k">最近访问</div><div id="shareStatLast">-</div>
           </div>
-          <div class="card-actions"><button class="btn" onclick="openShareManager()">管理分享链接</button></div>
+          <div class="card-actions"><button class="btn primary" onclick="openShareManager()">分享管理</button></div>
         </div>
       </div>
       <div class="card info-bar" style="margin-top:16px">
@@ -265,7 +265,7 @@
   <section class="page hidden" id="page-share">
     <div class="topbar share-topbar">
       <div class="brand">
-        <img class="logo" src="/static/logo.png?v=1.7.1" alt="神眸">
+        <img class="logo" src="/static/logo.png?v=1.7.2" alt="神眸">
         <div>
           <div class="brand-title">神眸录像分享</div>
           <div class="brand-sub" id="shareSub">只读访问</div>
@@ -273,7 +273,17 @@
       </div>
     </div>
     <div class="container">
-      <div class="grid library" id="shareGrid"></div>
+      <div id="shareGate" class="share-gate hidden">
+        <div class="share-gate-card">
+          <div class="share-gate-title">请输入查看码</div>
+          <p class="muted small" style="margin:0 0 14px">该分享链接已设置查看码，请输入后查看内容</p>
+          <input id="shareGateCode" class="input" maxlength="8" placeholder="请输入查看码" autocomplete="off"
+                 onkeydown="if(event.key==='Enter')submitShareCode()">
+          <div id="shareGateError" class="login-error hidden"></div>
+          <button class="btn primary wide" onclick="submitShareCode()">进入查看</button>
+        </div>
+      </div>
+      <div class="grid library hidden" id="shareGrid"></div>
       <div id="shareEmpty" class="empty hidden">分享内容为空或已过期</div>
     </div>
   </section>
@@ -322,12 +332,61 @@
       </div>
       <div class="share-table-wrap">
         <table class="table">
-          <thead><tr><th>ID</th><th>分享内容</th><th>有效期至</th><th>访问</th><th>状态</th><th>操作</th></tr></thead>
+          <thead><tr><th>ID</th><th>分享内容</th><th>有效期</th><th>访问</th><th>状态</th><th>操作</th></tr></thead>
           <tbody id="shareRows"></tbody>
         </table>
       </div>
       <div class="quick-row" style="margin-top:12px;justify-content:flex-end">
         <button class="btn small danger" onclick="revokeShares()">撤销全部链接</button>
+        <button class="btn small danger" onclick="deleteAllShares()">删除全部链接</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 新建分享弹窗 -->
+  <div class="modal hidden" id="shareCreateModal">
+    <div class="modal-backdrop" onclick="closeShareCreate()"></div>
+    <div class="modal-body share-dialog">
+      <div class="share-dialog-head">
+        <div class="share-dialog-title"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></svg>分享文件</div>
+        <button class="share-close" onclick="closeShareCreate()" aria-label="关闭">×</button>
+      </div>
+      <div id="shareCreateStep1">
+        <div class="share-target">
+          <div class="share-target-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5l5 2.5-5 2.5z" fill="currentColor" stroke="none"/></svg></div>
+          <div class="share-target-text" id="shareTargetText">录像</div>
+        </div>
+        <div class="share-row">
+          <span class="share-label">有效期</span>
+          <div class="seg-options" id="shareDaysOpts">
+            <button type="button" data-days="1" onclick="setShareDays(1)">1天</button>
+            <button type="button" data-days="7" class="active" onclick="setShareDays(7)">7天</button>
+            <button type="button" data-days="30" onclick="setShareDays(30)">30天</button>
+            <button type="button" data-days="365" onclick="setShareDays(365)">365天</button>
+            <button type="button" data-days="0" onclick="setShareDays(0)">永久有效</button>
+          </div>
+        </div>
+        <div class="share-row">
+          <span class="share-label">查看码</span>
+          <div class="seg-options" id="shareCodeOpts">
+            <button type="button" data-need="1" onclick="setShareNeedCode(true)">需要</button>
+            <button type="button" data-need="0" class="active" onclick="setShareNeedCode(false)">不需要</button>
+          </div>
+        </div>
+        <div class="share-row hidden" id="shareCodeRow">
+          <span class="share-label"></span>
+          <div class="share-code-line">查看码：<strong id="shareCodeText">----</strong><button type="button" class="btn small" onclick="regenShareCode()">换一个</button></div>
+        </div>
+        <div class="share-dialog-foot">
+          <button class="btn primary" id="shareCreateBtn" onclick="submitShareCreate()">创建分享</button>
+        </div>
+      </div>
+      <div id="shareCreateStep2" class="hidden">
+        <div class="share-success-title">成功创建分享链接 <span class="muted small" id="shareSuccessExp"></span></div>
+        <div class="share-result-box" id="shareResultBox"></div>
+        <div class="share-dialog-foot">
+          <button class="btn primary" id="shareCopyBtn" onclick="copyShareResult()">复制链接</button>
+        </div>
       </div>
     </div>
   </div>
@@ -347,7 +406,7 @@
   <!-- 平台访问密码登录 -->
   <div id="loginOverlay" class="login-overlay hidden">
     <div class="login-card">
-      <img class="logo" src="/static/logo.png?v=1.7.1" alt="神眸">
+      <img class="logo" src="/static/logo.png?v=1.7.2" alt="神眸">
       <h2>神眸录像归档</h2>
       <p class="muted small">请输入平台访问密码</p>
       <input id="loginPass" type="password" class="input login-input" placeholder="平台访问密码" autocomplete="current-password"
@@ -359,6 +418,6 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=1.7.1"></script>
+  <script src="/static/app.js?v=1.7.2"></script>
 </body>
 </html>

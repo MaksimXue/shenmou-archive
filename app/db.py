@@ -64,7 +64,8 @@ CREATE TABLE IF NOT EXISTS share_links (
   expires_at INTEGER NOT NULL,
   revoked INTEGER DEFAULT 0,
   visits INTEGER DEFAULT 0,
-  last_visit_at INTEGER
+  last_visit_at INTEGER,
+  code TEXT DEFAULT ''
 );
 """
 
@@ -90,6 +91,9 @@ def init_db():
     ):
         if col not in cols:
             con.execute(ddl)
+    scol = {r["name"] for r in con.execute("PRAGMA table_info(share_links)").fetchall()}
+    if "code" not in scol:
+        con.execute("ALTER TABLE share_links ADD COLUMN code TEXT DEFAULT ''")
     con.commit()
     # mark interrupted running tasks from previous process
     con.execute("UPDATE tasks SET status='failed', message='服务重启中断', finished_at=? WHERE status='running'", (int(time.time()),))

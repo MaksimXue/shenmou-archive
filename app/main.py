@@ -10,7 +10,7 @@ from . import config, db, events, logs, notify, reconcile, share, worker
 from .auth import AccountSession, reset_login_cache, test_device_with_credentials
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-APP_VERSION = "1.7.1"
+APP_VERSION = "1.7.2"
 APP_START = int(time.time())
 
 
@@ -40,13 +40,22 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
 PUBLIC_API = ("/api/health", "/api/auth/status", "/api/auth/login")
+# 只读分享端（分享页/分享数据/分享流）无需平台密码；分享创建与管理接口仍需登录
+SHARE_PUBLIC_PATHS = (
+    "/api/share/meta", "/api/share/verify", "/api/share/data",
+    "/api/share/stream/", "/api/share/preview-stream/", "/api/share/download/", "/api/share/thumb/",
+)
+
+
+def _is_public_share(path: str) -> bool:
+    return any(path == p or path.startswith(p) for p in SHARE_PUBLIC_PATHS)
 
 
 @app.middleware("http")
 async def ui_guard(request: Request, call_next):
     """平台访问密码校验 + 禁止浏览器缓存旧版前端资源。"""
     path = request.url.path
-    if path.startswith("/api/") and path not in PUBLIC_API and not path.startswith("/api/share/"):
+    if path.startswith("/api/") and path not in PUBLIC_API and not _is_public_share(path):
         cfg = config.load_config()
         if (cfg.get("auth") or {}).get("password_hash"):
             expected = config.session_token(cfg)
@@ -855,11 +864,13 @@ def remove_reconcile_missing():
 class ShareReq(BaseModel):
     scope: str = "recording"       # recording | library
     rid: int | None = None
-    days: int = 7
+    days: int = 7                  # 0 = 永久有效
+    code: str = ""                 # 查看码（留空表示不需要）
     date_from: str | None = None
     date_to: str | None = None
     kind: str | None = None
     labels: str | None = None
+    locked: int | None = None
 
 
 def _share_cfg():
@@ -871,9 +882,47 @@ def _check_share(request: Request, rid=None):
     tok = share.parse_token(_share_cfg(), tok_str)
     if not tok:
         raise HTTPException(401, "分享链接无效或已过期")
+    need = str(tok.get("code") or "").strip()
+    if need:
+        given = (request.query_params.get("code") or request.headers.get("X-Share-Code") or "").strip()
+        if not given:
+            raise HTTPException(403, "需要输入查看码")
+        if not hmac.compare_digest(given, need):
+            raise HTTPException(403, "查看码不正确")
     if rid is not None and not share.allows_recording(tok, rid):
         raise HTTPException(403, "该分享链接不包含此录像")
     return tok
+
+
+@app.get("/api/share/meta")
+def share_meta(request: Request):
+    tok_str = request.query_params.get("share") or ""
+    tok = share.parse_token(_share_cfg(), tok_str)
+    if not tok:
+        raise HTTPException(401, "分享链接无效或已过期")
+    return {"ok": True, "code_required": bool(str(tok.get("code") or "").strip()),
+            "expires": tok.get("exp"), "permanent": int(tok.get("exp") or 0) <= 0,
+            "scope": tok.get("scope")}
+
+
+class ShareVerifyReq(BaseModel):
+    share: str = ""
+    code: str = ""
+
+
+@app.post("/api/share/verify")
+def share_verify(req: ShareVerifyReq):
+    tok = share.parse_token(_share_cfg(), req.share or "")
+    if not tok:
+        raise HTTPException(401, "分享链接无效或已过期")
+    need = str(tok.get("code") or "").strip()
+    if need:
+        given = (req.code or "").strip()
+        if not given:
+            raise HTTPException(400, "请输入查看码")
+        if not hmac.compare_digest(given, need):
+            raise HTTPException(403, "查看码不正确")
+    return {"ok": True, "expires": tok.get("exp"), "permanent": int(tok.get("exp") or 0) <= 0}
 
 
 @app.get("/share/{token}", response_class=HTMLResponse)
@@ -888,8 +937,10 @@ def share_page(token: str):
 @app.post("/api/share/create")
 def create_share(request: Request, req: ShareReq):
     cfg = _share_cfg()
-    days = max(1, min(30, int(req.days or 7)))
-    exp = int(time.time()) + days * 86400
+    raw_days = int(req.days if req.days is not None else 7)
+    days = 0 if raw_days <= 0 else max(1, min(365, raw_days))
+    exp = 0 if days == 0 else int(time.time()) + days * 86400
+    code = re.sub(r"[^A-Za-z0-9]", "", (req.code or ""))[:8]
     payload = {"scope": req.scope, "exp": exp}
     if req.scope == "recording":
         if not req.rid:
@@ -921,6 +972,8 @@ def create_share(request: Request, req: ShareReq):
         if req.kind in ("event", "range"):
             conds.append("kind=?")
             args.append(req.kind)
+        if req.locked:
+            conds.append("COALESCE(locked,0)=1")
         label_list = [x.strip() for x in (req.labels or "").split(",") if x.strip()]
         if label_list:
             conds.append("(" + " OR ".join("title LIKE ?" for _ in label_list) + ")")
@@ -933,11 +986,12 @@ def create_share(request: Request, req: ShareReq):
             payload["rids"] = [r["id"] for r in rows]
         finally:
             con.close()
-    lid, token = share.create_link(cfg, payload, exp)
+    lid, token = share.create_link(cfg, payload, exp, code=code)
     base = str(request.base_url).rstrip("/")
-    logs.add(f"share link #{lid} created: scope={req.scope} days={days}", source="share")
+    logs.add(f"share link #{lid} created: scope={req.scope} days={days or 'permanent'} code={'yes' if code else 'no'}",
+             source="share")
     return {"ok": True, "id": lid, "token": token, "url": base + "/share/" + token,
-            "expires": exp, "days": days}
+            "expires": exp, "days": days, "permanent": days == 0, "code": code}
 
 
 @app.get("/api/share/links")
@@ -969,7 +1023,8 @@ def update_share_link(lid: int, req: ShareUpdateReq):
     exp = None
     now = int(time.time())
     if req.days is not None:
-        exp = now + max(1, min(365, int(req.days))) * 86400
+        d = int(req.days)
+        exp = 0 if d <= 0 else now + max(1, min(365, d)) * 86400
     elif req.expires_at is not None:
         if int(req.expires_at) <= now:
             raise HTTPException(400, "新的有效期必须晚于当前时间")
@@ -989,6 +1044,13 @@ def delete_share_link(lid: int):
         raise HTTPException(404, "分享链接不存在")
     logs.add(f"share link #{lid} deleted", source="share")
     return {"ok": True}
+
+
+@app.post("/api/share/delete-all")
+def delete_all_shares():
+    n = share.delete_all()
+    logs.add(f"all share links deleted ({n} records)", source="share")
+    return {"ok": True, "deleted": n}
 
 
 @app.post("/api/share/revoke")
@@ -1016,7 +1078,9 @@ def share_data(request: Request):
     conds, args = [], []
     if allowed is not None:
         if not allowed:
-            return {"scope": tok["scope"], "expires": tok["exp"], "items": []}
+            return {"scope": tok["scope"], "expires": tok["exp"],
+                    "permanent": int(tok.get("exp") or 0) <= 0,
+                    "code_required": bool(str(tok.get("code") or "").strip()), "items": []}
         conds.append("id IN (" + ",".join("?" for _ in allowed) + ")")
         args += [int(x) for x in allowed]
     if tok.get("date_from"):
@@ -1040,6 +1104,8 @@ def share_data(request: Request):
         con.close()
     items = []
     q = "?share=" + request.query_params.get("share", "")
+    if str(tok.get("code") or "").strip():
+        q += "&code=" + request.query_params.get("code", "")
     for r in rows:
         d = _recording_dict(r)
         d["share_stream_url"] = d["stream_url"] + q
@@ -1047,7 +1113,9 @@ def share_data(request: Request):
         d["share_download_url"] = d["download_url"] + q
         d["share_thumb_url"] = (d["thumb_url"] + q) if d.get("thumb_url") else None
         items.append(d)
-    return {"scope": tok["scope"], "expires": tok["exp"], "items": items}
+    return {"scope": tok["scope"], "expires": tok["exp"],
+            "permanent": int(tok.get("exp") or 0) <= 0,
+            "code_required": bool(str(tok.get("code") or "").strip()), "items": items}
 
 
 def _share_file(request: Request, rid: int, field: str):
