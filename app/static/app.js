@@ -544,7 +544,6 @@ async function toggleLock(id, current, btn) {
   try {
     await api('/api/recordings/' + id + '/meta', { method: 'PUT', body: JSON.stringify({ locked: next }) });
     toast(next ? '已收藏，自动保留不会删除' : '已取消收藏');
-    if (state.lockedOnly) loadRecordings(1);
   } catch (e) {
     if (rec) rec.locked = cur;
     if (item) item.locked = cur;

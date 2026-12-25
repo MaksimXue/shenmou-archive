@@ -2,7 +2,7 @@
 # 需先在仓库 Settings -> Secrets and variables -> Actions 配置：
 #   DOCKERHUB_USERNAME  Docker Hub 用户名
 #   DOCKERHUB_TOKEN     Docker Hub Access Token（Read & Write 权限）
-# 镜像标签：latest + app/main.py 中的 APP_VERSION（如 1.7.3），不产生 v 前缀或 commit SHA 标签。
+# 镜像标签：latest + app/main.py 中的 APP_VERSION（如 1.7.4），不产生 v 前缀或 commit SHA 标签。
 name: docker-publish
 
 on:
