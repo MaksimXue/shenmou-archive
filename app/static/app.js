@@ -536,19 +536,25 @@ async function toggleLock(id, current, btn) {
     ? btn
     : document.querySelector('.fav-btn[data-rid="' + id + '"]');
   const playerBtn = (rec && !$('playerModal').classList.contains('hidden')) ? $('playerLockBtn') : null;
+  // 「查看收藏」筛选下取消收藏：该条不再符合筛选条件，界面即时淡出并刷新列表
+  const removing = state.lockedOnly && !next && state.tab === 'library';
+  const cardEl = cardBtn ? cardBtn.closest('.rec-card') : null;
   // 先立即更新界面并播放动画（乐观更新），失败再回滚
   if (rec) rec.locked = next;
   if (item) item.locked = next;
   applyFavButton(cardBtn, next, true);
   if (playerBtn) applyFavButton(playerBtn, next, true);
+  if (removing && cardEl) cardEl.classList.add('rec-card-out');
   try {
     await api('/api/recordings/' + id + '/meta', { method: 'PUT', body: JSON.stringify({ locked: next }) });
     toast(next ? '已收藏，自动保留不会删除' : '已取消收藏');
+    if (removing) loadRecordings(state.page);
   } catch (e) {
     if (rec) rec.locked = cur;
     if (item) item.locked = cur;
     applyFavButton(cardBtn, cur, false);
     if (playerBtn) applyFavButton(playerBtn, cur, false);
+    if (cardEl) cardEl.classList.remove('rec-card-out');
     toast(e.message);
   }
 }
