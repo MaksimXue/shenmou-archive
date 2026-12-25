@@ -1,16 +1,16 @@
 """FastAPI application: web UI + REST API for the Shenmou Archive service."""
-import datetime, hashlib, hmac, json, mimetypes, os, re, shutil, time
+import datetime, hashlib, hmac, json, mimetypes, os, re, shutil, threading, time
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import config, db, events, notify, reconcile, share, worker
+from . import config, db, events, logs, notify, reconcile, share, worker
 from .auth import AccountSession, reset_login_cache, test_device_with_credentials
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-APP_VERSION = "1.6.1"
+APP_VERSION = "1.7.0"
 APP_START = int(time.time())
 
 
@@ -18,8 +18,11 @@ APP_START = int(time.time())
 async def lifespan(app: FastAPI):
     db.init_db()
     config.ensure_dirs()
+    logs.add(f"service starting v{APP_VERSION}, data_dir={config.DATA_DIR}", source="boot")
     try:
-        reconcile.startup_reconcile()
+        rec = reconcile.startup_reconcile()
+        if rec.get("missing") or rec.get("orphans"):
+            logs.add(f"reconcile: missing={rec.get('missing')} orphans={rec.get('orphans')}", level="WARN", source="boot")
     except Exception:
         import traceback
         traceback.print_exc()
@@ -28,6 +31,7 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        logs.add("service stopping", source="boot")
         w.stop()
 
 
@@ -114,6 +118,24 @@ def index():
     return FileResponse(p)
 
 
+@app.get("/manifest.webmanifest")
+def manifest():
+    p = os.path.join(STATIC_DIR, "manifest.webmanifest")
+    if not os.path.exists(p):
+        raise HTTPException(404, "manifest not found")
+    return FileResponse(p, media_type="application/manifest+json",
+                        headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/sw.js")
+def service_worker():
+    p = os.path.join(STATIC_DIR, "sw.js")
+    if not os.path.exists(p):
+        raise HTTPException(404, "sw not found")
+    return FileResponse(p, media_type="application/javascript",
+                        headers={"Service-Worker-Allowed": "/", "Cache-Control": "no-cache"})
+
+
 # ---------------- overview / status ----------------
 @app.get("/api/health")
 def health():
@@ -130,7 +152,7 @@ def overview():
         total = con.execute("SELECT COUNT(*) c, COALESCE(SUM(size),0) s FROM recordings").fetchone()
         running = con.execute("SELECT * FROM tasks WHERE status='running' AND type!='scan' ORDER BY id DESC LIMIT 1").fetchone()
         queued = con.execute("SELECT COUNT(*) c FROM tasks WHERE status='queued' AND type!='scan'").fetchone()["c"]
-        recent = con.execute("SELECT * FROM tasks WHERE type!='scan' ORDER BY id DESC LIMIT 8").fetchall()
+        recent = con.execute("SELECT * FROM tasks WHERE type!='scan' ORDER BY id DESC LIMIT 5").fetchall()
     finally:
         con.close()
     usage = shutil.disk_usage(config.DATA_DIR)
@@ -909,10 +931,62 @@ def create_share(request: Request, req: ShareReq):
             payload["rids"] = [r["id"] for r in rows]
         finally:
             con.close()
-    token = share.create_token(cfg, payload)
+    lid, token = share.create_link(cfg, payload, exp)
     base = str(request.base_url).rstrip("/")
-    return {"ok": True, "token": token, "url": base + "/share/" + token,
+    logs.add(f"share link #{lid} created: scope={req.scope} days={days}", source="share")
+    return {"ok": True, "id": lid, "token": token, "url": base + "/share/" + token,
             "expires": exp, "days": days}
+
+
+@app.get("/api/share/links")
+def list_share_links(request: Request):
+    base = str(request.base_url).rstrip("/")
+    items = share.list_links()
+    con = db.connect()
+    try:
+        for it in items:
+            row = con.execute("SELECT token FROM share_links WHERE id=?", (it["id"],)).fetchone()
+            it["url"] = (base + "/share/" + row["token"]) if row else ""
+    finally:
+        con.close()
+    return {"items": items, "server_time": int(time.time())}
+
+
+class ShareUpdateReq(BaseModel):
+    days: int | None = None          # 从现在起重新设置有效天数
+    expires_at: int | None = None    # 或直接指定过期时间戳
+    revoked: bool | None = None
+    note: str | None = None
+
+
+@app.put("/api/share/links/{lid}")
+def update_share_link(lid: int, req: ShareUpdateReq):
+    link = share.get_link_with_token(lid)
+    if not link:
+        raise HTTPException(404, "分享链接不存在")
+    exp = None
+    now = int(time.time())
+    if req.days is not None:
+        exp = now + max(1, min(365, int(req.days))) * 86400
+    elif req.expires_at is not None:
+        if int(req.expires_at) <= now:
+            raise HTTPException(400, "新的有效期必须晚于当前时间")
+        exp = int(req.expires_at)
+    ok = share.update_link(lid, expires_at=exp, revoked=req.revoked, note=req.note)
+    if not ok:
+        raise HTTPException(404, "分享链接不存在")
+    logs.add(f"share link #{lid} updated: expires_at={exp} revoked={req.revoked}", source="share")
+    updated = share.get_link_with_token(lid)
+    updated.pop("token", None)
+    return {"ok": True, "item": updated}
+
+
+@app.delete("/api/share/links/{lid}")
+def delete_share_link(lid: int):
+    if not share.delete_link(lid):
+        raise HTTPException(404, "分享链接不存在")
+    logs.add(f"share link #{lid} deleted", source="share")
+    return {"ok": True}
 
 
 @app.post("/api/share/revoke")
@@ -923,13 +997,17 @@ def revoke_shares():
         auth["share_epoch"] = int(auth.get("share_epoch") or 0) + 1
     except Exception:
         auth["share_epoch"] = 1
+    # 兼容旧版无 jti 的令牌：epoch 变化后全部失效；同时把新链接表全部标记取消
     config.save_config(cfg)
-    return {"ok": True}
+    n = share.revoke_all()
+    logs.add(f"all share links revoked ({n} records, epoch={auth['share_epoch']})", source="share")
+    return {"ok": True, "revoked": n}
 
 
 @app.get("/api/share/data")
 def share_data(request: Request):
     tok = _check_share(request)
+    share.touch_visit(tok.get("jti")) if tok.get("jti") else None
     allowed = tok.get("rids")
     if tok.get("scope") == "recording":
         allowed = [int(tok["rid"])]
@@ -971,7 +1049,11 @@ def share_data(request: Request):
 
 
 def _share_file(request: Request, rid: int, field: str):
-    _check_share(request, rid)
+    tok = _check_share(request, rid)
+    if tok.get("jti") and field == "download":
+        share.touch_visit(tok.get("jti"), count=True)
+    elif tok.get("jti"):
+        share.touch_visit(tok.get("jti"), count=False)
     con = db.connect()
     try:
         r = con.execute("SELECT * FROM recordings WHERE id=?", (rid,)).fetchone()
@@ -1041,13 +1123,50 @@ def _set_session_cookie(response: Response, cfg):
                         max_age=30 * 86400, path="/")
 
 
+_LOGIN_ATTEMPTS = {}
+_LOGIN_LOCK_GUARD = threading.Lock()
+LOGIN_MAX_FAILS = 5
+LOGIN_LOCK_SECONDS = 1800
+
+
+def _client_key(request: Request):
+    fwd = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    ip = fwd or (request.client.host if request.client else "-")
+    ua = (request.headers.get("user-agent") or "")[:120]
+    return ip + "|" + hashlib.sha1(ua.encode("utf-8", "ignore")).hexdigest()[:12]
+
+
 @app.post("/api/auth/login")
-def auth_login(req: LoginReq, response: Response):
+def auth_login(req: LoginReq, response: Response, request: Request):
     cfg = config.load_config()
     if not (cfg.get("auth") or {}).get("password_hash"):
         return {"ok": True}
-    if not config.verify_auth_password(cfg, req.password or ""):
-        raise HTTPException(401, "平台密码不正确")
+    now = time.time()
+    key = _client_key(request)
+    with _LOGIN_LOCK_GUARD:
+        rec = _LOGIN_ATTEMPTS.get(key) or {"fails": [], "locked_until": 0.0}
+        if rec["locked_until"] and rec["locked_until"] > now:
+            remain = int(rec["locked_until"] - now)
+            raise HTTPException(429, f"连续登录失败次数过多，请 {max(1, (remain + 59) // 60)} 分钟后再试")
+        if rec["locked_until"] and rec["locked_until"] <= now:
+            rec = {"fails": [], "locked_until": 0.0}
+        if not config.verify_auth_password(cfg, req.password or ""):
+            rec["fails"] = [t for t in rec["fails"] if now - t < LOGIN_LOCK_SECONDS] + [now]
+            if len(rec["fails"]) >= LOGIN_MAX_FAILS:
+                rec = {"fails": [], "locked_until": now + LOGIN_LOCK_SECONDS}
+                _LOGIN_ATTEMPTS[key] = rec
+                logs.add(f"login locked for {LOGIN_LOCK_SECONDS // 60} min after {LOGIN_MAX_FAILS} failures: {key}",
+                         level="WARN", source="auth")
+                raise HTTPException(429, f"连续登录失败 {LOGIN_MAX_FAILS} 次，已禁止当前设备 30 分钟内再次登录")
+            _LOGIN_ATTEMPTS[key] = rec
+            left = LOGIN_MAX_FAILS - len(rec["fails"])
+            logs.add(f"login failed ({len(rec['fails'])}/{LOGIN_MAX_FAILS}) from {key}", level="WARN", source="auth")
+            raise HTTPException(401, f"平台密码不正确（还可尝试 {left} 次）")
+        _LOGIN_ATTEMPTS.pop(key, None)
+        if len(_LOGIN_ATTEMPTS) > 500:
+            for k in [k for k, v in _LOGIN_ATTEMPTS.items()
+                      if v["locked_until"] < now and (not v["fails"] or now - v["fails"][-1] > LOGIN_LOCK_SECONDS)]:
+                _LOGIN_ATTEMPTS.pop(k, None)
     _set_session_cookie(response, cfg)
     return {"ok": True}
 
@@ -1085,6 +1204,21 @@ def push_test():
         raise HTTPException(400, "请先填写 Server酱 SendKey 并保存")
     ok, msg = notify.send_test(cfg)
     return {"ok": ok, "message": msg}
+
+
+# ---------------- logs & diagnostics ----------------
+@app.get("/api/logs")
+def api_logs(lines: int = 200):
+    return {"lines": logs.recent(lines)}
+
+
+@app.get("/api/diagnostics")
+def api_diagnostics():
+    data = logs.build_diagnostics(APP_VERSION, APP_START)
+    return Response(content=data, media_type="application/zip", headers={
+        "Content-Disposition": 'attachment; filename="shenmou-diagnostics.zip"',
+        "Cache-Control": "no-store",
+    })
 
 
 # ---------------- settings ----------------

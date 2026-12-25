@@ -1,6 +1,6 @@
 """Background worker: task queue, scheduler (event polling + retention), task executors."""
 import datetime, json, os, shutil, threading, time, traceback, uuid
-from . import config, db, events, notify
+from . import config, db, events, logs, notify
 from .auth import AccountSession
 from . import vod
 
@@ -12,6 +12,7 @@ def enqueue_task(ttype, title, params):
             "INSERT INTO tasks(type,title,status,params,created_at) VALUES(?,?,'queued',?,?)",
             (ttype, title, json.dumps(params, ensure_ascii=False), int(time.time())))
         con.commit()
+        logs.add(f"enqueue #{cur.lastrowid} [{ttype}] {title}", source="task")
         return cur.lastrowid
     finally:
         con.close()
@@ -261,6 +262,8 @@ class Worker:
         info = {"at": int(time.time()), "ok": bool(ok), "message": message, "error": error or "",
                 "dates": dates or [], "new": new}
         db.set_meta("scan_state", json.dumps(info, ensure_ascii=False))
+        logs.add(f"scan {'OK' if ok else 'FAIL'}: {message}" + (f" | {error}" if error else ""),
+                 level="INFO" if ok else "ERROR", source="scan")
 
     def _cleanup_scan_tasks(self):
         con = db.connect()
@@ -377,7 +380,7 @@ class Worker:
                 tok = sess.token() if attempt == 0 else sess.relogin()
                 return vod.download_range(
                     tok, sn, pk, start, stop, out_prefix,
-                    speed=int(cfg.get("speed", 2) or 2),
+                    speed=2,
                     idle_done=10.0,
                     progress_cb=self._progress_cb(tid),
                     cancel_cb=self._cancel_cb(tid),
@@ -647,6 +650,7 @@ class Worker:
             freed = sum(int(r.get("size") or 0) for r in removed)
             db.set_meta("last_retention", json.dumps(
                 {"at": now, "count": len(removed), "freed": freed}, ensure_ascii=False))
+            logs.add(f"retention removed {len(removed)} recordings, freed {freed / 1048576:.1f} MB", source="retention")
         push = cfg.get("push") or {}
         if push.get("notify_disk_warning", True) and (push.get("sendkey") or "").strip():
             usage = shutil.disk_usage(config.DATA_DIR)

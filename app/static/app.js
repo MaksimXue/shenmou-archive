@@ -252,8 +252,7 @@ function renderOverview(d) {
     <div class="k">扫描结果</div><div>${esc(sc.result)}</div>
     <div class="k">下次扫描</div><div>${esc(sc.next)}</div>
     <div class="k">自动保留</div><div>${esc(retentionText(sch.retention))}</div>
-    <div class="k">上次清理</div><div>${d.last_retention ? esc(fmtTs(d.last_retention.at) + ' · 删除 ' + d.last_retention.count + ' 条') : '暂无'}</div>
-    <div class="k">下载倍速</div><div>${sch.speed}x</div>`;
+    <div class="k">上次清理</div><div>${d.last_retention ? esc(fmtTs(d.last_retention.at) + ' · 删除 ' + d.last_retention.count + ' 条') : '暂无'}</div>`;
   $('brandSub').textContent = `设备 ${d.device_sn}`;
   const dev = d.device;
   $('deviceBox').innerHTML = dev
@@ -409,7 +408,7 @@ async function loadRecordings(page) {
       const kindBadge = r.kind === 'event' ? '<span class="badge blue">事件片段</span>' : (r.kind === 'full' ? '<span class="badge purple">全天录像</span>' : '<span class="badge orange">手动时段</span>');
       const labels = (r.labels || []).map(l => `<span class="badge gray">${esc(l)}</span>`).join('');
       const partialBadge = r.partial ? '<span class="badge orange">部分</span>' : '';
-      const lockBadge = r.locked ? '<span class="badge blue">已锁定</span>' : '';
+      const lockBadge = r.locked ? '<span class="badge blue">已收藏</span>' : '';
       const missingBadge = r.missing || !r.existing ? '<span class="badge red">文件丢失</span>' : '';
       const noteLine = r.note ? `<div class="muted small" style="margin-top:4px">备注：${esc(r.note)}</div>` : '';
       const thumb = r.thumb_url ? `<img src="${r.thumb_url}" loading="lazy" alt="">` : `<span>${r.kind === 'event' ? '事件片段' : '录像'}</span>`;
@@ -423,8 +422,7 @@ async function loadRecordings(page) {
           <div class="rec-actions">
             <button class="btn small primary" onclick="openPlayer(${r.id})">播放</button>
             <a class="btn small" href="${r.download_url}" download>下载</a>
-            ${r.has_preview ? '' : `<button class="btn small" onclick="requestPreviewFor(${r.id}, this)">转码预览</button>`}
-            <button class="btn small" onclick="toggleLock(${r.id}, ${r.locked ? 'true' : 'false'})">${r.locked ? '取消锁定' : '锁定'}</button>
+            <button class="btn small fav-btn ${r.locked ? 'active' : ''}" onclick="toggleLock(${r.id}, ${r.locked ? 'true' : 'false'})"><span class="heart">${r.locked ? '♥' : '♡'}</span>${r.locked ? '已收藏' : '收藏'}</button>
             <button class="btn small" onclick="editNote(${r.id})">备注</button>
             <button class="btn small danger" onclick="deleteRecording(${r.id})">删除</button>
           </div>
@@ -470,7 +468,7 @@ async function toggleLock(id, current) {
   try {
     await api('/api/recordings/' + id + '/meta', { method: 'PUT', body: JSON.stringify({ locked: next }) });
     if (rec) { rec.locked = next; updatePlayerControls(rec); }
-    toast(next ? '已锁定，自动保留不会删除' : '已取消锁定');
+    toast(next ? '已收藏，自动保留不会删除' : '已取消收藏');
     loadRecordings();
   } catch (e) { toast(e.message); }
 }
@@ -517,9 +515,109 @@ function shareCurrentFilter() {
 async function revokeShares() {
   if (!confirm('确定撤销全部分享链接吗？已发出的只读链接会立即失效。')) return;
   try {
-    await api('/api/share/revoke', { method: 'POST', body: '{}' });
-    toast('已撤销全部分享链接');
+    const r = await api('/api/share/revoke', { method: 'POST', body: '{}' });
+    toast(`已撤销全部 ${r.revoked || 0} 条分享链接`);
+    loadShareStats();
+    if (!$('shareModal').classList.contains('hidden')) refreshShareManager();
   } catch (e) { toast(e.message); }
+}
+function shareScopeText(it) {
+  const t = it.target || {};
+  if (it.scope === 'recording') return '单条录像 #' + (t.rid || '-');
+  const bits = [];
+  if (t.date_from || t.date_to) bits.push((t.date_from || '…') + ' ~ ' + (t.date_to || '…'));
+  if (t.kind) bits.push(t.kind === 'event' ? '仅事件片段' : '仅手动时段');
+  if (t.labels) bits.push('类型: ' + t.labels);
+  bits.push('最多 ' + ((t.rids || []).length) + ' 条');
+  return '筛选分享（' + bits.join('，') + '）';
+}
+async function openShareManager() {
+  $('shareModal').classList.remove('hidden');
+  refreshShareManager();
+}
+function closeShareManager() { $('shareModal').classList.add('hidden'); }
+async function refreshShareManager() {
+  try {
+    const d = await api('/api/share/links');
+    const items = d.items || [];
+    const now = d.server_time || Math.floor(Date.now() / 1000);
+    $('shareModalSub').textContent = `共 ${items.length} 条链接，有效 ${items.filter(x => x.active && x.expires_at > now).length} 条`;
+    const rows = items.map(it => {
+      const active = it.active && it.expires_at > now;
+      const status = active ? '<span class="badge green">有效</span>'
+        : (it.revoked ? '<span class="badge gray">已取消</span>' : '<span class="badge orange">已过期</span>');
+      const visitText = `${it.visits || 0} 次<br><span class="muted small">${it.last_visit_at ? fmtTs(it.last_visit_at) : '未访问'}</span>`;
+      const daysLeft = Math.max(0, Math.ceil((it.expires_at - now) / 86400));
+      return `<tr>
+        <td>#${it.id}</td>
+        <td><div title="${esc(it.url || '')}">${esc(shareScopeText(it))}</div><div class="share-link-url">${esc(it.url || '')}</div></td>
+        <td>${fmtTs(it.expires_at)}<br><span class="muted small">${active ? '剩余 ' + daysLeft + ' 天' : '-'}</span></td>
+        <td>${visitText}</td>
+        <td>${status}</td>
+        <td class="ops">
+          ${it.url ? `<button class="btn small" onclick="copyShareUrl(${it.id})">复制</button>` : ''}
+          <button class="btn small" onclick="editShareDays(${it.id}, ${it.expires_at})">改有效期</button>
+          ${it.revoked ? '' : `<button class="btn small danger" onclick="revokeOneShare(${it.id})">取消</button>`}
+          <button class="btn small danger" onclick="deleteShareLink(${it.id})">删除</button>
+        </td>
+      </tr>`;
+    }).join('');
+    $('shareRows').innerHTML = rows || '<tr><td colspan="6" class="muted" style="text-align:center;padding:24px">暂无分享链接</td></tr>';
+    state.shareLinks = items;
+  } catch (e) { toast(e.message); }
+}
+function copyShareUrl(id) {
+  const it = (state.shareLinks || []).find(x => x.id === id);
+  if (!it || !it.url) return;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(it.url).then(() => toast('链接已复制'), () => prompt('复制链接：', it.url));
+  } else {
+    prompt('复制链接：', it.url);
+  }
+}
+async function editShareDays(id, oldExp) {
+  const oldDays = Math.max(1, Math.round((oldExp - Date.now() / 1000) / 86400));
+  const val = prompt('设置新的有效期（从现在起多少天，1–365）：', oldDays > 0 ? oldDays : 7);
+  if (val === null) return;
+  const days = parseInt(val, 10);
+  if (!days || days < 1 || days > 365) return toast('请输入 1–365 之间的天数');
+  try {
+    await api('/api/share/links/' + id, { method: 'PUT', body: JSON.stringify({ days }) });
+    toast('有效期已更新');
+    refreshShareManager();
+    loadShareStats();
+  } catch (e) { toast(e.message); }
+}
+async function revokeOneShare(id) {
+  if (!confirm('确定取消这条分享链接吗？对方将立即无法访问。')) return;
+  try {
+    await api('/api/share/links/' + id, { method: 'PUT', body: JSON.stringify({ revoked: true }) });
+    toast('已取消该分享链接');
+    refreshShareManager();
+    loadShareStats();
+  } catch (e) { toast(e.message); }
+}
+async function deleteShareLink(id) {
+  if (!confirm('确定删除这条分享记录吗？对应链接会同步失效。')) return;
+  try {
+    await api('/api/share/links/' + id, { method: 'DELETE' });
+    toast('已删除分享记录');
+    refreshShareManager();
+    loadShareStats();
+  } catch (e) { toast(e.message); }
+}
+
+/* ---------- logs ---------- */
+function openLogs() { $('logModal').classList.remove('hidden'); refreshLogs(); }
+function closeLogs() { $('logModal').classList.add('hidden'); }
+async function refreshLogs() {
+  try {
+    const d = await api('/api/logs?lines=200');
+    const lines = d.lines || [];
+    $('logText').textContent = lines.length ? lines.join('\n') : '暂无日志';
+    const box = $('logText');
+    box.scrollTop = box.scrollHeight;
+  } catch (e) { $('logText').textContent = '读取日志失败：' + e.message; }
 }
 function enterShareMode(token) {
   state.shareToken = token;
@@ -708,7 +806,7 @@ function updatePlayerControls(rec) {
     btn.disabled = false;
     return;
   }
-  $('playerLockBtn').textContent = rec.locked ? '取消锁定' : '锁定';
+  $('playerLockBtn').textContent = rec.locked ? '♥ 已收藏' : '♡ 收藏';
   btn.textContent = rec.has_preview ? '重新生成兼容预览 (720p H.264)' : '生成兼容预览 (720p H.264)';
   btn.disabled = false;
   del.disabled = !rec.has_preview;
@@ -850,7 +948,8 @@ async function submitRangeExport() {
   let end = $('exEnd').value;
   if (!date) return toast('请选择日期');
   if (!start || !end) return toast('请选择开始和结束时间');
-  if (end === '00:00' && start !== '00:00') end = '24:00';
+  const isMidnight = (t) => t === '00:00' || t === '00:00:00';
+  if (isMidnight(end) && !isMidnight(start)) end = '24:00:00';
   try {
     const r = await api('/api/export/range', { method: 'POST', body: JSON.stringify({ date, start_time: start, end_time: end }) });
     toast(`已加入导出任务 #${r.task_id}`);
@@ -988,9 +1087,6 @@ async function loadSettings() {
     $('stMergeGap').value = c.events.merge_gap;
     $('stAutoPreview').checked = !!(c.preview && c.preview.auto_event);
     $('stAutoRetry').value = (c.retry && c.retry.max_auto) || 0;
-    $('stDirEvents').value = c.dirs.events;
-    $('stDirRec').value = c.dirs.recordings;
-    $('stSpeed').value = String(c.speed || 2);
     $('stKeepDays').value = (c.retention && c.retention.days) || 0;
     $('stKeepGB').value = (c.retention && c.retention.max_gb) || 0;
     const push = c.push || {};
@@ -1018,8 +1114,21 @@ async function loadSettings() {
     const up = c.started_at ? Math.max(0, Math.floor(Date.now() / 1000 - c.started_at)) : 0;
     $('verUptime').textContent = c.started_at ? fmtUptime(up) : '-';
     $('verDataDir').textContent = c.data_dir || '-';
-    $('verConfigPath').textContent = c.config_path || ((c.data_dir || '') + '/config.json');
+    loadShareStats();
   } catch (e) { if (!e.auth) toast(e.message); }
+}
+async function loadShareStats() {
+  try {
+    const d = await api('/api/share/links');
+    const items = d.items || [];
+    const now = Math.floor(Date.now() / 1000);
+    const active = items.filter(x => x.active && parseInt(x.expires_at || 0) > now);
+    const visits = items.reduce((s, x) => s + (Number(x.visits) || 0), 0);
+    const last = items.reduce((m, x) => Math.max(m, Number(x.last_visit_at) || 0), 0);
+    $('shareStatActive').textContent = active.length + ' 条';
+    $('shareStatVisits').textContent = visits + ' 次';
+    $('shareStatLast').textContent = last ? fmtTs(last) : '暂无访问';
+  } catch (e) { /* ignore */ }
 }
 function renderServiceCard() {
   const on = state.serviceEnabled !== false;
@@ -1041,11 +1150,25 @@ async function toggleService() {
     toast(next ? '后台服务已启动' : '后台服务已暂停');
   } catch (e) { toast(e.message, 4000); }
 }
-async function saveSettings() {
+async function saveAccount() {
+  const user = $('stUser').value.trim();
+  if (!user) return toast('请先填写神眸账号（手机号）', 3500);
   const body = {
     device_sn: $('stSn').value.trim(),
     product_key: $('stPk').value.trim(),
-    account_user: $('stUser').value.trim(),
+    account_user: user,
+  };
+  const pw = $('stPass').value;
+  if (pw) body.account_password = pw;
+  try {
+    await api('/api/config', { method: 'PUT', body: JSON.stringify(body) });
+    toast('账号与设备已保存');
+    if (pw) $('stPass').value = '';
+    loadSettings();
+  } catch (e) { if (!e.auth) toast(e.message, 4000); }
+}
+async function saveEvents() {
+  const body = {
     events: {
       enabled: $('stEvEnabled').checked,
       interval_min: Number($('stEvInterval').value || 5),
@@ -1056,12 +1179,28 @@ async function saveSettings() {
     },
     preview: { auto_event: $('stAutoPreview').checked },
     retry: { max_auto: Number($('stAutoRetry').value || 0) },
+  };
+  try {
+    await api('/api/config', { method: 'PUT', body: JSON.stringify(body) });
+    toast('事件自动导出设置已保存');
+    loadSettings();
+  } catch (e) { if (!e.auth) toast(e.message, 4000); }
+}
+async function saveStorage() {
+  const body = {
     retention: {
       days: Number($('stKeepDays').value || 0),
       max_gb: Number($('stKeepGB').value || 0),
     },
-    dirs: { events: $('stDirEvents').value.trim(), recordings: $('stDirRec').value.trim() },
-    speed: Number($('stSpeed').value || 2),
+  };
+  try {
+    await api('/api/config', { method: 'PUT', body: JSON.stringify(body) });
+    toast('自动清理设置已保存');
+    loadSettings();
+  } catch (e) { if (!e.auth) toast(e.message, 4000); }
+}
+async function savePush() {
+  const body = {
     push: {
       sendkey: $('stSendKey').value.trim(),
       base_url: $('stBaseUrl').value.trim(),
@@ -1070,16 +1209,13 @@ async function saveSettings() {
       notify_disk_warning: $('stPushDisk').checked,
     },
   };
-  const pw = $('stPass').value;
-  if (pw) body.account_password = pw;
   try {
     const r = await api('/api/config', { method: 'PUT', body: JSON.stringify(body) });
-    let msg = '设置已保存';
+    let msg = '推送设置已保存';
     if (r && r.push_test) {
       msg += r.push_test.ok ? '；测试推送已发送，请查看 Server酱 消息' : ('；测试推送失败：' + r.push_test.message);
     }
     toast(msg, (r && r.push_test && !r.push_test.ok) ? 7000 : 4200);
-    if (pw) $('stPass').value = '';
     loadSettings();
   } catch (e) { if (!e.auth) toast(e.message, 4000); }
 }
@@ -1121,6 +1257,9 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') closePlayer(
   if (m) { enterShareMode(decodeURIComponent(m[1])); return; }
   initLibraryDefaults();
   initExportDefaults();
+  if ('serviceWorker' in navigator) {
+    try { navigator.serviceWorker.register('/sw.js').catch(() => { }); } catch (e) { }
+  }
   const ok = await checkAuth();
   if (!ok) return;
   const initialTab = (location.hash || '').replace('#', '');

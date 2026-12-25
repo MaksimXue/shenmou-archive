@@ -54,6 +54,18 @@ CREATE TABLE IF NOT EXISTS meta (
   k TEXT PRIMARY KEY,
   v TEXT
 );
+CREATE TABLE IF NOT EXISTS share_links (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  token TEXT NOT NULL UNIQUE,
+  scope TEXT NOT NULL,
+  target TEXT DEFAULT '{}',
+  note TEXT DEFAULT '',
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  revoked INTEGER DEFAULT 0,
+  visits INTEGER DEFAULT 0,
+  last_visit_at INTEGER
+);
 """
 
 
