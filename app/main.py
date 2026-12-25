@@ -10,7 +10,7 @@ from . import config, db, events, logs, notify, reconcile, share, worker
 from .auth import AccountSession, reset_login_cache, test_device_with_credentials
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-APP_VERSION = "1.7.0"
+APP_VERSION = "1.7.1"
 APP_START = int(time.time())
 
 
@@ -425,13 +425,15 @@ def export_range(req: RangeReq):
 # ---------------- recordings ----------------
 @app.get("/api/recordings")
 def list_recordings(kind: str = "all", date: str = None, date_from: str = None, date_to: str = None,
-                    q: str = None, labels: str = None, page: int = 1, page_size: int = 20,
+                    q: str = None, labels: str = None, locked: int = 0, page: int = 1, page_size: int = 20,
                     limit: int = None, offset: int = 0):
     conds, args = [], []
     if kind == "event":
         conds.append("kind='event'")
     elif kind in ("range", "recording"):
         conds.append("kind='range'")
+    if int(locked or 0) == 1:
+        conds.append("COALESCE(locked, 0)=1")
     if date:
         conds.append("date=?")
         args.append(date)

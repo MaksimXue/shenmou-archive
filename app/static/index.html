@@ -6,14 +6,14 @@
   <title>神眸录像归档</title>
   <meta name="theme-color" content="#2563eb">
   <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="icon" type="image/png" href="/static/logo.png?v=1.7.0">
-  <link rel="apple-touch-icon" href="/static/icon-192.png?v=1.7.0">
-  <link rel="stylesheet" href="/static/style.css?v=1.7.0">
+  <link rel="icon" type="image/png" href="/static/logo.png?v=1.7.1">
+  <link rel="apple-touch-icon" href="/static/icon-192.png?v=1.7.1">
+  <link rel="stylesheet" href="/static/style.css?v=1.7.1">
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <img class="logo" src="/static/logo.png?v=1.7.0" alt="神眸">
+      <img class="logo" src="/static/logo.png?v=1.7.1" alt="神眸">
       <div>
         <div class="brand-title">神眸录像归档</div>
         <div class="brand-sub" id="brandSub">本地 NAS 录像服务</div>
@@ -37,7 +37,7 @@
       <div id="reconcileBox" class="reconcile-box hidden"></div>
       <div class="grid two overview-grid">
         <div class="card">
-          <div class="card-head"><h3>导出计划</h3></div>
+          <div class="card-head"><h3>运行状态</h3></div>
           <div id="scheduleBox" class="kv"></div>
         </div>
         <div class="card">
@@ -49,16 +49,11 @@
           </div>
           <div id="deviceBox" class="device-box"></div>
         </div>
-        <div class="card">
+        <div class="card export-card">
           <h3>手动选择时段导出</h3>
-          <p class="muted">从摄像头 TF 卡回放指定日期、指定时间段（精确到秒）的录像，保存为手动时段片段。</p>
           <div class="form-row"><label>日期</label><input type="date" id="exDate" class="input"></div>
           <div class="form-row"><label>开始时间</label><input type="time" id="exStart" class="input" step="1" value="00:00:00"></div>
           <div class="form-row"><label>结束时间</label><input type="time" id="exEnd" class="input" step="1" value="23:59:59"></div>
-          <div class="quick-row">
-            <button class="btn small" onclick="setExportPreset('00:00:00','12:00:00')">上午</button>
-            <button class="btn small" onclick="setExportPreset('12:00:00','23:59:59')">下午</button>
-          </div>
           <button class="btn primary wide" onclick="submitRangeExport()">开始导出</button>
           <p class="hint">16GB TF 卡约只能保留最近 16 小时录像，超出范围的时段可能无法拉取或只有部分内容。</p>
         </div>
@@ -99,6 +94,7 @@
           <button class="btn small" onclick="setDateRange('30d')">近一月</button>
           <button class="btn small" onclick="setDateRange('all')">全部</button>
         </div>
+        <button class="btn small fav-filter" id="favFilterBtn" onclick="toggleFavFilter()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1L12 21l7.7-7.6 1.1-1a5.5 5.5 0 0 0 0-7.8z"/></svg>收藏</button>
         <div class="spacer"></div>
         <button class="btn small" onclick="shareCurrentFilter()">分享当前筛选</button>
       </div>
@@ -196,6 +192,17 @@
           </div>
         </div>
         <div class="card">
+          <h3>平台访问密码</h3>
+          <p class="hint" id="stAuthStatus" style="margin-top:0"></p>
+          <div class="form-row" id="stAuthCurRow"><label>当前密码</label><input id="stAuthCur" type="password" class="input" autocomplete="current-password"></div>
+          <div class="form-row"><label>新密码</label><input id="stAuthNew" type="password" class="input" placeholder="至少 4 位" autocomplete="new-password"></div>
+          <div class="form-row"><label>确认新密码</label><input id="stAuthConfirm" type="password" class="input" autocomplete="new-password"></div>
+          <p class="hint">设置后打开平台需先输入密码才能查看录像；连续失败 5 次将临时锁定当前设备 30 分钟。忘记密码可在 NAS 上删除 <code>data/config.json</code> 中的 <code>auth</code> 字段后重启容器。</p>
+          <div class="card-actions"><button class="btn" onclick="changePassword()">设置 / 修改密码</button></div>
+        </div>
+      </div>
+      <div class="grid two" style="margin-top:16px">
+        <div class="card">
           <h3>事件自动导出</h3>
           <div class="form-row"><label>启用自动轮询</label><input type="checkbox" id="stEvEnabled"></div>
           <div class="form-row"><label>轮询间隔（分钟）</label><input type="number" id="stEvInterval" min="1" class="input"></div>
@@ -207,15 +214,6 @@
           <div class="form-row"><label>事件片段自动转预览</label><input type="checkbox" id="stAutoPreview"></div>
           <div class="form-row"><label>失败自动重试次数（0 关闭）</label><input type="number" id="stAutoRetry" min="0" max="3" class="input"></div>
           <div class="card-actions"><button class="btn primary" onclick="saveEvents()">保存</button></div>
-        </div>
-      </div>
-      <div class="grid two" style="margin-top:16px">
-        <div class="card">
-          <h3>自动清理</h3>
-          <div class="form-row"><label>保留天数（0 不限）</label><input type="number" id="stKeepDays" min="0" class="input" placeholder="如 30"></div>
-          <div class="form-row"><label>空间上限 GB（0 不限）</label><input type="number" id="stKeepGB" min="0" step="1" class="input" placeholder="如 100"></div>
-          <p class="hint">超过保留天数或总占用超过上限时，自动删除最旧录像（含缩略图与预览），任一条件触发即执行；已收藏的录像不会被自动清理。</p>
-          <div class="card-actions"><button class="btn primary" onclick="saveStorage()">保存</button></div>
         </div>
         <div class="card">
           <h3>消息推送（Server酱）</h3>
@@ -234,13 +232,11 @@
       </div>
       <div class="grid two" style="margin-top:16px">
         <div class="card">
-          <h3>平台访问密码</h3>
-          <p class="hint" id="stAuthStatus" style="margin-top:0"></p>
-          <div class="form-row" id="stAuthCurRow"><label>当前密码</label><input id="stAuthCur" type="password" class="input" autocomplete="current-password"></div>
-          <div class="form-row"><label>新密码</label><input id="stAuthNew" type="password" class="input" placeholder="至少 4 位" autocomplete="new-password"></div>
-          <div class="form-row"><label>确认新密码</label><input id="stAuthConfirm" type="password" class="input" autocomplete="new-password"></div>
-          <p class="hint">设置后打开平台需先输入密码才能查看录像；连续失败 5 次将临时锁定当前设备 30 分钟。忘记密码可在 NAS 上删除 <code>data/config.json</code> 中的 <code>auth</code> 字段后重启容器。</p>
-          <div class="card-actions"><button class="btn" onclick="changePassword()">设置 / 修改密码</button></div>
+          <h3>自动清理</h3>
+          <div class="form-row"><label>保留天数（0 不限）</label><input type="number" id="stKeepDays" min="0" class="input" placeholder="如 30"></div>
+          <div class="form-row"><label>空间上限 GB（0 不限）</label><input type="number" id="stKeepGB" min="0" step="1" class="input" placeholder="如 100"></div>
+          <p class="hint">超过保留天数或总占用超过上限时，自动删除最旧录像（含缩略图与预览），任一条件触发即执行；已收藏的录像不会被自动清理。</p>
+          <div class="card-actions"><button class="btn primary" onclick="saveStorage()">保存</button></div>
         </div>
         <div class="card">
           <h3>分享链接管理</h3>
@@ -269,7 +265,7 @@
   <section class="page hidden" id="page-share">
     <div class="topbar share-topbar">
       <div class="brand">
-        <img class="logo" src="/static/logo.png?v=1.7.0" alt="神眸">
+        <img class="logo" src="/static/logo.png?v=1.7.1" alt="神眸">
         <div>
           <div class="brand-title">神眸录像分享</div>
           <div class="brand-sub" id="shareSub">只读访问</div>
@@ -282,6 +278,9 @@
     </div>
   </section>
 
+  <!-- 录像卡片更多菜单 -->
+  <div id="recMenu" class="rec-menu hidden"></div>
+
   <!-- 播放器弹窗 -->
   <div class="modal hidden" id="playerModal">
     <div class="modal-backdrop" onclick="closePlayer()"></div>
@@ -293,7 +292,7 @@
       <video id="playerVideo" controls playsinline preload="metadata"></video>
       <div id="playerNotice" class="notice hidden"></div>
       <div class="modal-actions">
-        <a id="playerDownload" class="btn small" href="#" download>下载原文件</a>
+        <a id="playerDownload" class="btn small" href="#" download><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 21h16"/></svg>下载原文件</a>
         <button class="btn small hidden" id="playerSourceToggle" onclick="togglePlayerSource()">播放兼容预览</button>
         <button class="btn small" id="playerPreviewBtn" onclick="requestPreview()">生成兼容预览 (720p H.264)</button>
         <button class="btn small danger hidden" id="playerDeletePreviewBtn" onclick="deletePreview()">删除预览</button>
@@ -304,11 +303,11 @@
           <option value="2.5">2.5x</option><option value="3">3x</option>
         </select>
         <div class="spacer"></div>
-        <button class="btn small" id="playerLockBtn" onclick="togglePlayerLock()">收藏</button>
-        <button class="btn small" id="playerNoteBtn" onclick="editPlayerNote()">备注</button>
-        <button class="btn small" id="playerShareBtn" onclick="shareRecording()">分享此录像</button>
-        <button class="btn small" id="playerPrevBtn" onclick="stepPlayer(-1)">上一段</button>
-        <button class="btn small" id="playerNextBtn" onclick="stepPlayer(1)">下一段</button>
+        <button class="btn small" id="playerLockBtn" onclick="togglePlayerLock()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1L12 21l7.7-7.6 1.1-1a5.5 5.5 0 0 0 0-7.8z"/></svg>收藏</button>
+        <button class="btn small" id="playerNoteBtn" onclick="editPlayerNote()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>备注</button>
+        <button class="btn small" id="playerShareBtn" onclick="shareRecording()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>分享</button>
+        <button class="btn small" id="playerPrevBtn" onclick="stepPlayer(-1)"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>上一段</button>
+        <button class="btn small" id="playerNextBtn" onclick="stepPlayer(1)">下一段<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></button>
       </div>
     </div>
   </div>
@@ -348,7 +347,7 @@
   <!-- 平台访问密码登录 -->
   <div id="loginOverlay" class="login-overlay hidden">
     <div class="login-card">
-      <img class="logo" src="/static/logo.png?v=1.7.0" alt="神眸">
+      <img class="logo" src="/static/logo.png?v=1.7.1" alt="神眸">
       <h2>神眸录像归档</h2>
       <p class="muted small">请输入平台访问密码</p>
       <input id="loginPass" type="password" class="input login-input" placeholder="平台访问密码" autocomplete="current-password"
@@ -360,6 +359,6 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=1.7.0"></script>
+  <script src="/static/app.js?v=1.7.1"></script>
 </body>
 </html>

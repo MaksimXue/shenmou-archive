@@ -3,6 +3,8 @@ const state = {
   kind: 'all',
   labels: [],
   labelOptions: [],
+  lockedOnly: false,
+  recItems: [],
   page: 1,
   pageSize: 20,
   total: 0,
@@ -34,6 +36,18 @@ const STATUS_MAP = {
 function $(id) { return document.getElementById(id); }
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+const ICON = {
+  play: '<svg class="ic" viewBox="0 0 24 24"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>',
+  download: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 21h16"/></svg>',
+  share: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>',
+  note: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
+  trash: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg>',
+  more: '<svg class="ic" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="19" cy="12" r="1.8" fill="currentColor"/></svg>',
+};
+function heartIcon(filled) {
+  return '<svg class="ic heart-ic" viewBox="0 0 24 24" fill="' + (filled ? 'currentColor' : 'none') +
+    '" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1L12 21l7.7-7.6 1.1-1a5.5 5.5 0 0 0 0-7.8z"/></svg>';
 }
 function fmtBytes(n) {
   n = Number(n || 0);
@@ -386,7 +400,13 @@ function libraryParams(maxSize) {
   if ($('dateFrom').value) p.set('date_from', $('dateFrom').value);
   if ($('dateTo').value) p.set('date_to', $('dateTo').value);
   if (state.kind !== 'range' && state.labels.length) p.set('labels', state.labels.join(','));
+  if (state.lockedOnly) p.set('locked', '1');
   return p;
+}
+function toggleFavFilter() {
+  state.lockedOnly = !state.lockedOnly;
+  $('favFilterBtn').classList.toggle('active', state.lockedOnly);
+  loadRecordings(1);
 }
 async function loadRecordings(page) {
   const p = page || state.page || 1;
@@ -397,34 +417,34 @@ async function loadRecordings(page) {
   try { d = await api('/api/recordings?' + params.toString()); } catch (e) { return; }
   state.total = d.total || 0;
   state.labelOptions = d.label_options || [];
-  state.recIds = (d.items || []).map(r => r.id);
+  state.recItems = d.items || [];
+  state.recIds = state.recItems.map(r => r.id);
   updateLabelBtn();
   if ($('labelPop').classList.contains('hidden')) renderLabelOptions();
   const grid = $('recGrid');
-  if (!d.items.length) { grid.innerHTML = ''; $('recEmpty').classList.remove('hidden'); }
+  if (!state.recItems.length) { grid.innerHTML = ''; $('recEmpty').classList.remove('hidden'); }
   else {
     $('recEmpty').classList.add('hidden');
-    grid.innerHTML = d.items.map(r => {
+    grid.innerHTML = state.recItems.map(r => {
       const kindBadge = r.kind === 'event' ? '<span class="badge blue">事件片段</span>' : (r.kind === 'full' ? '<span class="badge purple">全天录像</span>' : '<span class="badge orange">手动时段</span>');
       const labels = (r.labels || []).map(l => `<span class="badge gray">${esc(l)}</span>`).join('');
       const partialBadge = r.partial ? '<span class="badge orange">部分</span>' : '';
       const lockBadge = r.locked ? '<span class="badge blue">已收藏</span>' : '';
       const missingBadge = r.missing || !r.existing ? '<span class="badge red">文件丢失</span>' : '';
-      const noteLine = r.note ? `<div class="muted small" style="margin-top:4px">备注：${esc(r.note)}</div>` : '';
+      const noteLine = r.note ? `<div class="rec-note muted small" title="${esc(r.note)}">备注：${esc(r.note)}</div>` : '';
       const thumb = r.thumb_url ? `<img src="${r.thumb_url}" loading="lazy" alt="">` : `<span>${r.kind === 'event' ? '事件片段' : '录像'}</span>`;
       return `<div class="rec-card">
         <div class="rec-thumb" onclick="openPlayer(${r.id})">${thumb}<div class="play-hint"><span>点击播放</span></div></div>
         <div class="rec-body">
-          <div class="rec-title" title="${esc(r.title)}">${esc(recDisplayName(r))}</div>
-          <div class="rec-meta">${kindBadge}${labels}${partialBadge}${lockBadge}${missingBadge}</div>
+          <div class="rec-title-row">${kindBadge}<div class="rec-title" title="${esc(r.title)}">${esc(recDisplayName(r))}</div></div>
+          <div class="rec-meta rec-labels">${labels}${partialBadge}${lockBadge}${missingBadge}</div>
           <div class="rec-meta"><span>${fmtDur(r.duration)}</span><span>·</span><span>${fmtBytes(r.size)}</span>${r.width ? `<span>·</span><span>${r.width}×${r.height}</span>` : ''}${r.has_preview ? '<span class="badge green">已转码预览</span>' : ''}</div>
           ${noteLine}
           <div class="rec-actions">
-            <button class="btn small primary" onclick="openPlayer(${r.id})">播放</button>
-            <a class="btn small" href="${r.download_url}" download>下载</a>
-            <button class="btn small fav-btn ${r.locked ? 'active' : ''}" onclick="toggleLock(${r.id}, ${r.locked ? 'true' : 'false'})"><span class="heart">${r.locked ? '♥' : '♡'}</span>${r.locked ? '已收藏' : '收藏'}</button>
-            <button class="btn small" onclick="editNote(${r.id})">备注</button>
-            <button class="btn small danger" onclick="deleteRecording(${r.id})">删除</button>
+            <button class="btn small primary" onclick="openPlayer(${r.id})">${ICON.play}播放</button>
+            <a class="btn small" href="${r.download_url}" download>${ICON.download}下载</a>
+            <button class="btn small fav-btn ${r.locked ? 'active' : ''}" onclick="toggleLock(${r.id}, ${r.locked ? 'true' : 'false'})">${heartIcon(r.locked)}${r.locked ? '已收藏' : '收藏'}</button>
+            <button class="btn small rec-more-btn" onclick="openRecMenu(event, ${r.id})">${ICON.more}更多</button>
           </div>
         </div>
       </div>`;
@@ -432,6 +452,39 @@ async function loadRecordings(page) {
   }
   renderPager();
 }
+function closeRecMenu() {
+  const m = $('recMenu');
+  if (m) m.classList.add('hidden');
+}
+function openRecMenu(ev, id) {
+  ev.stopPropagation();
+  const menu = $('recMenu');
+  const openFor = menu.dataset.rid;
+  if (openFor === String(id) && !menu.classList.contains('hidden')) { closeRecMenu(); return; }
+  const rec = (state.recItems || []).find(x => x.id === id);
+  if (!rec) return;
+  menu.dataset.rid = String(id);
+  menu.innerHTML = `
+    <div class="rec-menu-item" onclick="closeRecMenu();shareRecordingById(${id})">${ICON.share}分享</div>
+    <div class="rec-menu-item" onclick="closeRecMenu();editNote(${id})">${ICON.note}备注</div>
+    <div class="rec-menu-item danger" onclick="closeRecMenu();deleteRecording(${id})">${ICON.trash}删除</div>`;
+  menu.classList.remove('hidden');
+  const btn = ev.currentTarget;
+  const r = btn.getBoundingClientRect();
+  const mw = menu.offsetWidth || 130;
+  const mh = menu.offsetHeight || 120;
+  let left = Math.min(r.right - mw, window.innerWidth - mw - 8);
+  if (left < 8) left = 8;
+  let top = r.bottom + 4;
+  if (top + mh > window.innerHeight - 8) top = Math.max(8, r.top - mh - 4);
+  menu.style.left = left + 'px';
+  menu.style.top = top + 'px';
+}
+document.addEventListener('click', e => {
+  const menu = $('recMenu');
+  if (menu && !menu.classList.contains('hidden') && !menu.contains(e.target)) closeRecMenu();
+});
+window.addEventListener('scroll', closeRecMenu, true);
 function renderPager() {
   const pages = Math.max(1, Math.ceil(state.total / state.pageSize));
   if (state.page > pages) { loadRecordings(pages); return; }
@@ -501,6 +554,9 @@ async function createShareLink(body) {
 function shareRecording() {
   if (!state.currentRec) return;
   createShareLink({ scope: 'recording', rid: state.currentRec.id, days: 7 });
+}
+function shareRecordingById(id) {
+  createShareLink({ scope: 'recording', rid: id, days: 7 });
 }
 function shareCurrentFilter() {
   const body = {
@@ -623,6 +679,8 @@ function enterShareMode(token) {
   state.shareToken = token;
   state.authed = true;
   document.querySelector('.topbar').classList.add('hidden');
+  const mainEl = document.querySelector('main.container');
+  if (mainEl) mainEl.classList.add('hidden');
   document.querySelectorAll('.page').forEach(p => p.classList.add('hidden'));
   $('page-share').classList.remove('hidden');
   $('logoutBtn').classList.add('hidden');
@@ -638,17 +696,20 @@ async function loadShare() {
     if (!state.shareItems.length) { grid.innerHTML = ''; $('shareEmpty').classList.remove('hidden'); return; }
     $('shareEmpty').classList.add('hidden');
     grid.innerHTML = state.shareItems.map(r => {
+      const kindBadge = r.kind === 'event' ? '<span class="badge blue">事件片段</span>' : '<span class="badge orange">手动时段</span>';
       const labels = (r.labels || []).map(l => `<span class="badge gray">${esc(l)}</span>`).join('');
+      const noteLine = r.note ? `<div class="rec-note muted small" title="${esc(r.note)}">备注：${esc(r.note)}</div>` : '';
       const thumb = r.share_thumb_url ? `<img src="${r.share_thumb_url}" loading="lazy" alt="">` : '<span>录像</span>';
       return `<div class="rec-card">
         <div class="rec-thumb" onclick="openPlayer(${r.id})">${thumb}<div class="play-hint"><span>点击播放</span></div></div>
         <div class="rec-body">
-          <div class="rec-title" title="${esc(r.title)}">${esc(recDisplayName(r))}</div>
-          <div class="rec-meta">${r.kind === 'event' ? '<span class="badge blue">事件片段</span>' : '<span class="badge orange">手动时段</span>'}${labels}</div>
-          <div class="rec-meta"><span>${fmtDur(r.duration)}</span><span>·</span><span>${fmtBytes(r.size)}</span>${r.note ? `<span>· ${esc(r.note)}</span>` : ''}</div>
+          <div class="rec-title-row">${kindBadge}<div class="rec-title" title="${esc(r.title)}">${esc(recDisplayName(r))}</div></div>
+          <div class="rec-meta rec-labels">${labels}</div>
+          <div class="rec-meta"><span>${fmtDur(r.duration)}</span><span>·</span><span>${fmtBytes(r.size)}</span></div>
+          ${noteLine}
           <div class="rec-actions">
-            <button class="btn small primary" onclick="openPlayer(${r.id})">播放</button>
-            <a class="btn small" href="${r.share_download_url}" download>下载</a>
+            <button class="btn small primary" onclick="openPlayer(${r.id})">${ICON.play}播放</button>
+            <a class="btn small" href="${r.share_download_url}" download>${ICON.download}下载</a>
           </div>
         </div>
       </div>`;
@@ -806,7 +867,7 @@ function updatePlayerControls(rec) {
     btn.disabled = false;
     return;
   }
-  $('playerLockBtn').textContent = rec.locked ? '♥ 已收藏' : '♡ 收藏';
+  $('playerLockBtn').innerHTML = heartIcon(rec.locked) + (rec.locked ? '已收藏' : '收藏');
   btn.textContent = rec.has_preview ? '重新生成兼容预览 (720p H.264)' : '生成兼容预览 (720p H.264)';
   btn.disabled = false;
   del.disabled = !rec.has_preview;

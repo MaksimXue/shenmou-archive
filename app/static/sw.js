@@ -1,7 +1,7 @@
-const CACHE = 'sm-archive-v1.7.0';
+const CACHE = 'sm-archive-v1.7.1';
 const PRECACHE = [
-  '/static/style.css?v=1.7.0',
-  '/static/app.js?v=1.7.0',
+  '/static/style.css?v=1.7.1',
+  '/static/app.js?v=1.7.1',
   '/static/logo.png',
   '/static/icon-192.png',
   '/static/icon-512.png',
