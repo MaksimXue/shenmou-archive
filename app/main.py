@@ -10,7 +10,7 @@ from . import config, db, events, logs, notify, reconcile, share, worker
 from .auth import AccountSession, reset_login_cache, test_device_with_credentials
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-APP_VERSION = "1.7.2"
+APP_VERSION = "1.7.3"
 APP_START = int(time.time())
 
 

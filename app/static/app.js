@@ -446,7 +446,7 @@ async function loadRecordings(page) {
           <div class="rec-actions">
             <button class="btn small primary" onclick="openPlayer(${r.id})">${ICON.play}播放</button>
             <a class="btn small" href="${r.download_url}" download>${ICON.download}下载</a>
-            <button class="btn small fav-btn ${r.locked ? 'active' : ''}" onclick="toggleLock(${r.id}, ${r.locked ? 'true' : 'false'})">${heartIcon(r.locked)}收藏</button>
+            <button class="btn small fav-btn ${r.locked ? 'active' : ''}" data-rid="${r.id}" onclick="toggleLock(${r.id}, ${r.locked ? 'true' : 'false'}, this)">${heartIcon(r.locked)}收藏</button>
             <button class="btn small rec-more-btn" onclick="openRecMenu(event, ${r.id})">${ICON.more}更多</button>
           </div>
         </div>
@@ -517,16 +517,41 @@ async function deleteRecording(id) {
   try { await api('/api/recordings/' + id, { method: 'DELETE' }); toast('已删除'); loadRecordings(); if (state.tab === 'overview') loadOverview(); }
   catch (e) { toast(e.message); }
 }
-async function toggleLock(id, current) {
+function applyFavButton(btn, on, animate) {
+  if (!btn) return;
+  btn.classList.toggle('active', !!on);
+  btn.innerHTML = heartIcon(!!on) + '收藏';
+  if (animate) {
+    btn.classList.remove('pop');
+    void btn.offsetWidth;
+    btn.classList.add('pop');
+  }
+}
+async function toggleLock(id, current, btn) {
   const rec = state.currentRec && state.currentRec.id === id ? state.currentRec : null;
-  const cur = (typeof current === 'boolean') ? current : (rec ? !!rec.locked : false);
+  const item = (state.recItems || []).find(x => x.id === id) || null;
+  const cur = (typeof current === 'boolean') ? current : (rec ? !!rec.locked : !!(item && item.locked));
   const next = !cur;
+  const cardBtn = (btn && btn.classList && btn.classList.contains('fav-btn'))
+    ? btn
+    : document.querySelector('.fav-btn[data-rid="' + id + '"]');
+  const playerBtn = (rec && !$('playerModal').classList.contains('hidden')) ? $('playerLockBtn') : null;
+  // 先立即更新界面并播放动画（乐观更新），失败再回滚
+  if (rec) rec.locked = next;
+  if (item) item.locked = next;
+  applyFavButton(cardBtn, next, true);
+  if (playerBtn) applyFavButton(playerBtn, next, true);
   try {
     await api('/api/recordings/' + id + '/meta', { method: 'PUT', body: JSON.stringify({ locked: next }) });
-    if (rec) { rec.locked = next; updatePlayerControls(rec); }
     toast(next ? '已收藏，自动保留不会删除' : '已取消收藏');
-    loadRecordings();
-  } catch (e) { toast(e.message); }
+    if (state.lockedOnly) loadRecordings(1);
+  } catch (e) {
+    if (rec) rec.locked = cur;
+    if (item) item.locked = cur;
+    applyFavButton(cardBtn, cur, false);
+    if (playerBtn) applyFavButton(playerBtn, cur, false);
+    toast(e.message);
+  }
 }
 async function editNote(id) {
   const rec = state.currentRec && state.currentRec.id === id ? state.currentRec : null;
@@ -550,7 +575,7 @@ function editPlayerNote() { if (state.currentRec) editNote(state.currentRec.id);
 /* ---------- read-only share ---------- */
 function shareTargetName(rec) {
   if (!rec) return '录像';
-  return recDisplayName(rec) + '.mp4';
+  return recDisplayName(rec);
 }
 function openShareDialog(opts) {
   state.shareDraft = {
@@ -653,7 +678,7 @@ function shareRecordingById(id) {
   openShareDialog({
     scope: 'recording',
     bodyBase: { scope: 'recording', rid: id },
-    targetText: rec ? shareTargetName(rec) : ('录像 #' + id + '.mp4'),
+    targetText: rec ? shareTargetName(rec) : ('录像 #' + id),
   });
 }
 function shareCurrentFilter() {
@@ -1013,6 +1038,7 @@ function updatePlayerControls(rec) {
     btn.disabled = false;
     return;
   }
+  $('playerLockBtn').classList.toggle('active', !!rec.locked);
   $('playerLockBtn').innerHTML = heartIcon(rec.locked) + '收藏';
   btn.textContent = rec.has_preview ? '重新生成兼容预览 (720p H.264)' : '生成兼容预览 (720p H.264)';
   btn.disabled = false;

@@ -6,14 +6,14 @@
   <title>神眸录像归档</title>
   <meta name="theme-color" content="#2563eb">
   <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="icon" type="image/png" href="/static/logo.png?v=1.7.2">
-  <link rel="apple-touch-icon" href="/static/icon-192.png?v=1.7.2">
-  <link rel="stylesheet" href="/static/style.css?v=1.7.2">
+  <link rel="icon" type="image/png" href="/static/logo.png?v=1.7.3">
+  <link rel="apple-touch-icon" href="/static/icon-192.png?v=1.7.3">
+  <link rel="stylesheet" href="/static/style.css?v=1.7.3">
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <img class="logo" src="/static/logo.png?v=1.7.2" alt="神眸">
+      <img class="logo" src="/static/logo.png?v=1.7.3" alt="神眸">
       <div>
         <div class="brand-title">神眸录像归档</div>
         <div class="brand-sub" id="brandSub">本地 NAS 录像服务</div>
@@ -265,7 +265,7 @@
   <section class="page hidden" id="page-share">
     <div class="topbar share-topbar">
       <div class="brand">
-        <img class="logo" src="/static/logo.png?v=1.7.2" alt="神眸">
+        <img class="logo" src="/static/logo.png?v=1.7.3" alt="神眸">
         <div>
           <div class="brand-title">神眸录像分享</div>
           <div class="brand-sub" id="shareSub">只读访问</div>
@@ -313,7 +313,7 @@
           <option value="2.5">2.5x</option><option value="3">3x</option>
         </select>
         <div class="spacer"></div>
-        <button class="btn small" id="playerLockBtn" onclick="togglePlayerLock()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1L12 21l7.7-7.6 1.1-1a5.5 5.5 0 0 0 0-7.8z"/></svg>收藏</button>
+        <button class="btn small fav-btn" id="playerLockBtn" onclick="togglePlayerLock()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1L12 21l7.7-7.6 1.1-1a5.5 5.5 0 0 0 0-7.8z"/></svg>收藏</button>
         <button class="btn small" id="playerNoteBtn" onclick="editPlayerNote()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>备注</button>
         <button class="btn small" id="playerShareBtn" onclick="shareRecording()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>分享</button>
         <button class="btn small" id="playerPrevBtn" onclick="stepPlayer(-1)"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>上一段</button>
@@ -348,7 +348,7 @@
     <div class="modal-backdrop" onclick="closeShareCreate()"></div>
     <div class="modal-body share-dialog">
       <div class="share-dialog-head">
-        <div class="share-dialog-title"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></svg>分享文件</div>
+        <div class="share-dialog-title"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></svg>分享录像</div>
         <button class="share-close" onclick="closeShareCreate()" aria-label="关闭">×</button>
       </div>
       <div id="shareCreateStep1">
@@ -406,7 +406,7 @@
   <!-- 平台访问密码登录 -->
   <div id="loginOverlay" class="login-overlay hidden">
     <div class="login-card">
-      <img class="logo" src="/static/logo.png?v=1.7.2" alt="神眸">
+      <img class="logo" src="/static/logo.png?v=1.7.3" alt="神眸">
       <h2>神眸录像归档</h2>
       <p class="muted small">请输入平台访问密码</p>
       <input id="loginPass" type="password" class="input login-input" placeholder="平台访问密码" autocomplete="current-password"
@@ -418,6 +418,6 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=1.7.2"></script>
+  <script src="/static/app.js?v=1.7.3"></script>
 </body>
 </html>

@@ -279,6 +279,14 @@ code { background: #eef2f8; padding: 1px 6px; border-radius: 4px; font-size: 12p
 .fav-btn.active { color: #b91c1c; border-color: #fca5a5; background: #fef2f2; }
 .fav-btn.active .heart,
 .fav-btn.active .ic { color: #ef4444; }
+.fav-btn .heart-ic { transition: color .2s ease, transform .2s ease; }
+.fav-btn.pop .heart-ic { animation: heartPop .36s ease; }
+@keyframes heartPop {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.4); }
+  65% { transform: scale(.9); }
+  100% { transform: scale(1); }
+}
 .fav-filter .ic { color: #94a3b8; }
 .fav-filter.active { color: #b91c1c; border-color: #fca5a5; background: #fef2f2; }
 .fav-filter.active .ic { color: #ef4444; }
