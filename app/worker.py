@@ -652,7 +652,7 @@ class Worker:
                 {"at": now, "count": len(removed), "freed": freed}, ensure_ascii=False))
             logs.add(f"retention removed {len(removed)} recordings, freed {freed / 1048576:.1f} MB", source="retention")
         push = cfg.get("push") or {}
-        if push.get("notify_disk_warning", True) and (push.get("sendkey") or "").strip():
+        if push.get("notify_disk_warning", True) and (push.get("token") or "").strip():
             usage = shutil.disk_usage(config.DATA_DIR)
             pct = round(usage.used / usage.total * 100) if usage.total else 0
             today = config.now_local().strftime("%Y-%m-%d")

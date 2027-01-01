@@ -10,7 +10,7 @@ from . import config, db, events, logs, notify, reconcile, share, worker
 from .auth import AccountSession, reset_login_cache, test_device_with_credentials
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-APP_VERSION = "1.7.6"
+APP_VERSION = "1.7.7"
 APP_START = int(time.time())
 
 
@@ -1270,8 +1270,8 @@ def change_auth_password(req: PasswordReq, response: Response):
 @app.post("/api/push/test")
 def push_test():
     cfg = config.load_config()
-    if not (cfg.get("push") or {}).get("sendkey"):
-        raise HTTPException(400, "请先填写 Server酱 SendKey 并保存")
+    if not (cfg.get("push") or {}).get("token"):
+        raise HTTPException(400, "请先填写 PushPlus Token 并保存")
     ok, msg = notify.send_test(cfg)
     return {"ok": ok, "message": msg}
 
@@ -1301,10 +1301,11 @@ def get_config():
     acc["pass_md5"] = ""
     out["service"] = {"enabled": bool((out.get("service") or {}).get("enabled", True))}
     push = out.setdefault("push", {})
-    raw_key = (cfg.get("push") or {}).get("sendkey") or ""
-    push["has_sendkey"] = bool(raw_key.strip())
-    push["sendkey"] = ""
+    raw_key = (cfg.get("push") or {}).get("token") or ""
+    push["has_token"] = bool(raw_key.strip())
+    push["token"] = ""
     push["provider"] = notify.provider_of(raw_key) if raw_key.strip() else ""
+    push.pop("sendkey", None)
     auth = out.get("auth") or {}
     out["auth"] = {"enabled": bool(auth.get("password_hash"))}
     out["env_credentials"] = False
@@ -1423,7 +1424,7 @@ def put_config(req: ConfigReq):
     push_changed = False
     if req.push is not None:
         p = cfg.setdefault("push", {})
-        old_key, old_base = p.get("sendkey") or "", p.get("base_url") or ""
+        old_key, old_base = p.get("token") or "", p.get("base_url") or ""
         if "base_url" in req.push:
             bu = str(req.push.get("base_url") or "").strip().rstrip("/")
             if bu and not re.match(r"^https?://", bu, re.I):
@@ -1432,10 +1433,11 @@ def put_config(req: ConfigReq):
         for k in ("notify_recording", "notify_failure", "notify_disk_warning"):
             if k in req.push:
                 p[k] = bool(req.push[k])
-        sk = str(req.push.get("sendkey") or "").strip()
+        sk = str(req.push.get("token") or "").strip()
         if sk:
-            p["sendkey"] = sk
-        push_changed = (p.get("sendkey") != old_key) or (p.get("base_url") != old_base)
+            p["token"] = sk
+        p.pop("sendkey", None)
+        push_changed = (p.get("token") != old_key) or (p.get("base_url") != old_base)
     config.save_config(cfg)
     config.ensure_dirs(cfg)
     try:
@@ -1446,7 +1448,7 @@ def put_config(req: ConfigReq):
         reset_login_cache()
         db.set_meta("device_info", "")
     push_res = None
-    if push_changed and (cfg.get("push") or {}).get("sendkey"):
+    if push_changed and (cfg.get("push") or {}).get("token"):
         ok, msg = notify.send_test(cfg)
         push_res = {"ok": ok, "message": msg}
     return {"ok": True, "push_test": push_res}

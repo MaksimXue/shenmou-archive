@@ -1,35 +1,15 @@
-"""Server酱 推送（自动适配 Turbo / Server酱³ / Server酱 Max）."""
+"""PushPlus 推送（推送加，https://www.pushplus.plus/）."""
 import re, threading
 import requests
 from . import config
 
-TITLE_MAX = 32  # Server酱 Turbo 标题最长 32 字符
+API_URL = "https://www.pushplus.plus/send"
+TITLE_MAX = 100        # PushPlus 标题最长 100 字符
+CONTENT_MAX = 20000    # PushPlus 正文长度上限，超出会被截断
 
 
-def provider_of(sendkey):
-    key = (sendkey or "").strip()
-    if key.startswith("scx-"):
-        return "Server酱 Max"
-    if key.lower().startswith("sctp"):
-        return "Server酱³"
-    return "Server酱 Turbo"
-
-
-def resolve_url(sendkey):
-    key = (sendkey or "").strip()
-    if not key:
-        raise ValueError("未配置 Server酱 SendKey")
-    if key.startswith("scx-"):
-        m = re.match(r"^scx-([0-9]{1,19})-(.+)$", key)
-        if not m:
-            raise ValueError("Server酱 Max 的 SendKey 格式不正确（应为 scx-<UID>-...）")
-        return f"https://{m.group(1)}.max.ft07.com/{key}.send"
-    if key.lower().startswith("sctp"):
-        m = re.match(r"^sctp(\d+)t", key, re.I)
-        if not m:
-            raise ValueError("Server酱³ 的 SendKey 格式不正确（应为 sctp<UID>t...）")
-        return f"https://{m.group(1)}.push.ft07.com/send/{key}.send"
-    return f"https://sctapi.ftqq.com/{key}.send"
+def provider_of(token):
+    return "PushPlus" if (token or "").strip() else ""
 
 
 def _clean_title(title):
@@ -39,22 +19,27 @@ def _clean_title(title):
 
 def send(cfg, title, desp="", timeout=12):
     push = cfg.get("push") or {}
-    key = (push.get("sendkey") or "").strip()
-    if not key:
-        return False, "未配置 Server酱 SendKey"
+    token = (push.get("token") or "").strip()
+    if not token:
+        return False, "未配置 PushPlus Token"
+    payload = {
+        "token": token,
+        "title": _clean_title(title),
+        "content": (str(desp or "") or _clean_title(title))[:CONTENT_MAX],
+        "template": "markdown",
+    }
     try:
-        url = resolve_url(key)
-    except Exception as e:
-        return False, str(e)
-    try:
-        r = requests.post(url, data={"title": _clean_title(title), "desp": desp or ""}, timeout=timeout)
+        r = requests.post(API_URL, json=payload, timeout=timeout)
         try:
             data = r.json()
         except Exception:
             data = {}
-        if r.status_code == 200 and data.get("code") == 0:
-            return True, str(data.get("message") or "发送成功")
-        msg = data.get("message") or data.get("msg") or r.text[:160]
+        if r.status_code == 200 and str(data.get("code")) == "200":
+            return True, str(data.get("msg") or "发送成功")
+        msg = data.get("msg") or data.get("message") or r.text[:160]
+        detail = data.get("data")
+        if detail and isinstance(detail, str) and detail != msg:
+            msg = f"{msg}（{detail}）"
         return False, f"HTTP {r.status_code} {msg}"
     except Exception as e:
         return False, f"请求失败: {str(e)[:180]}"
@@ -77,11 +62,10 @@ def _link_line(cfg, anchor, text):
 
 def send_test(cfg):
     push = cfg.get("push") or {}
-    key = push.get("sendkey") or ""
     base = _base_url(cfg)
     desp = "\n\n".join([
-        "Server酱推送配置成功，后续有**新录像入库**、**任务失败**或**磁盘告警**时会通过这里通知你。",
-        f"**推送通道**：{provider_of(key)}",
+        "PushPlus 推送配置成功，后续有**新录像入库**、**任务失败**或**磁盘告警**时会通过这里通知你。",
+        f"**推送通道**：{provider_of(push.get('token')) or 'PushPlus'}",
         f"**网页地址**：{base or '未配置'}",
         _link_line(cfg, "#overview", "点击打开神眸录像归档"),
     ])
@@ -94,7 +78,7 @@ def notify_async(cfg, title, desp):
 
 def notify_new_recording(cfg, rec):
     push = cfg.get("push") or {}
-    if not push.get("notify_recording", True) or not (push.get("sendkey") or "").strip():
+    if not push.get("notify_recording", True) or not (push.get("token") or "").strip():
         return
     kind = rec.get("kind") or "event"
     kind_label = {"event": "事件片段", "range": "手动时段"}.get(kind, "录像")
@@ -124,7 +108,7 @@ def notify_new_recording(cfg, rec):
 
 def notify_task_failed(cfg, task, error):
     push = cfg.get("push") or {}
-    if not push.get("notify_failure", True) or not (push.get("sendkey") or "").strip():
+    if not push.get("notify_failure", True) or not (push.get("token") or "").strip():
         return
     type_label = {"event": "事件下载", "range": "手动导出",
                   "preview": "转码预览", "scan": "事件扫描"}.get(task.get("type"), task.get("type"))
@@ -141,7 +125,7 @@ def notify_task_failed(cfg, task, error):
 
 def notify_disk_warning(cfg, pct, freed=0, count=0, usage=None):
     push = cfg.get("push") or {}
-    if not push.get("notify_disk_warning", True) or not (push.get("sendkey") or "").strip():
+    if not push.get("notify_disk_warning", True) or not (push.get("token") or "").strip():
         return
     title = "【神眸归档】磁盘告警"
     lines = [f"**磁盘使用率**：{pct}%"]

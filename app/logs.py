@@ -72,9 +72,10 @@ def _sanitize_config(cfg):
     c["auth"] = {"enabled": bool((cfg.get("auth") or {}).get("password_hash")),
                  "share_epoch": (cfg.get("auth") or {}).get("share_epoch", 0)}
     push = c.get("push") or {}
-    sk = push.get("sendkey") or ""
-    if sk:
-        push["sendkey"] = sk[:4] + "***"
+    tk = push.get("token") or ""
+    push.pop("sendkey", None)
+    if tk:
+        push["token"] = tk[:4] + "***"
     c["push"] = push
     return c
 

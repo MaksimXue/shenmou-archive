@@ -8,7 +8,7 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" type="image/png" href="/static/logo.png?v=1.7.6">
   <link rel="apple-touch-icon" href="/static/icon-192.png?v=1.7.6">
-  <link rel="stylesheet" href="/static/style.css?v=1.7.6">
+  <link rel="stylesheet" href="/static/style.css?v=1.7.7">
 </head>
 <body>
   <header class="topbar">
@@ -216,9 +216,9 @@
           <div class="card-actions"><button class="btn primary" onclick="saveEvents()">保存</button></div>
         </div>
         <div class="card">
-          <h3>消息推送（Server酱）</h3>
-          <div class="form-row"><label>SendKey</label><input id="stSendKey" class="input" autocomplete="off" placeholder="请输入 SendKey"></div>
-          <p class="hint" id="sendKeyHint">支持 Server酱 Turbo（SCT 开头）、Server酱³（sctp 开头）、Server酱 Max（scx- 开头），按 Key 前缀自动识别。</p>
+          <h3>消息推送（PushPlus）</h3>
+          <div class="form-row"><label>Token</label><input id="stPushToken" class="input" autocomplete="off" placeholder="请输入 PushPlus Token"></div>
+          <p class="hint" id="pushTokenHint">在 pushplus.plus 微信扫码登录，复制“一对一推送”中的 Token 填到这里。</p>
           <div class="form-row"><label>网页访问地址</label><input id="stBaseUrl" class="input" placeholder="http://NAS_IP:8080"></div>
           <p class="hint">推送里的“打开网页”链接使用该地址，需填手机能访问的地址（如 http://NAS_IP:8080 或你的反向代理域名）。</p>
           <div class="form-row"><label>新增录像时推送</label><input type="checkbox" id="stPushRec"></div>
@@ -418,6 +418,6 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=1.7.6"></script>
+  <script src="/static/app.js?v=1.7.7"></script>
 </body>
 </html>

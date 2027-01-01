@@ -1,6 +1,6 @@
 # 神眸录像归档服务（Shenmou Archive）
 
-把**神眸摄像头**（BC22E 等）TF 卡里的**事件片段**、**手动指定时段录像**自动或手动导出到 NAS，并通过网页管理、在线播放、下载；支持 Server酱推送、平台访问密码与移动端浏览器。
+把**神眸摄像头**（BC22E 等）TF 卡里的**事件片段**、**手动指定时段录像**自动或手动导出到 NAS，并通过网页管理、在线播放、下载；支持 PushPlus 推送、平台访问密码与移动端浏览器。
 
 - 纯 Linux 容器：`python:3.12-slim` + `ffmpeg`（**linux/amd64**，适配绿联 DX4600 等 x86 NAS）
 - 不依赖神眸官方 PC 客户端：容器内直接完成神眸云端登录、事件查询、RMP/SFU 拉流与 MP4 封装
@@ -24,7 +24,7 @@
 | 只读分享链接 | 生成带有效期的签名链接，无需平台密码只读播放/下载指定录像或当前筛选结果 |
 | 稳定与对账 | 瞬时错误自动重试、转码预览独立线程不阻塞下载、启动核对数据库与磁盘并提示清理 |
 | 任务中心 | 事件扫描独立状态行（最近扫描时间/结果/下次扫描时间）；任务按类型/状态/时间/关键词筛选与分页、进度、取消、失败重试、播放 |
-| 消息推送 | Server酱（自动识别 Turbo / Server酱³ / Server酱 Max）；新增录像入库、任务失败、磁盘告警推送带跳转链接的消息；保存配置后自动发测试推送 |
+| 消息推送 | PushPlus（推送加，markdown 模板）；新增录像入库、任务失败、磁盘告警推送带跳转链接的消息；保存配置后自动发测试推送 |
 | 平台访问密码 | 设置后打开网页需先输入密码才能查看录像；接口和视频流均受保护；同一设备连续失败 5 次锁定登录 30 分钟 |
 | 分享链接管理 | 设置页「分享管理」弹窗可查看已生成链接、查看码、有效期与访问情况，支持复制链接、取消单条、删除单条/全部 |
 | 日志与诊断 | 设置页查看最近日志、一键导出脱敏诊断包（版本、配置、任务、日志） |
@@ -112,16 +112,16 @@ docker run -d --name shenmou-archive --restart unless-stopped \
 
 忘记密码：在 NAS 上编辑 `./data/config.json`，删除 `"auth"` 字段（或清空其中 `password_hash`）后执行 `docker compose restart`，重新打开网页即可无需密码进入并重设。
 
-### 3. Server酱消息推送（可选）
+### 3. PushPlus 消息推送（可选）
 
-路径：**设置 → 消息推送（Server酱）**。
+路径：**设置 → 消息推送（PushPlus）**。
 
-1. 打开 <https://sct.ftqq.com>，用微信扫码登录 → 生成并复制 **SendKey**；
-2. 把 SendKey 粘贴到设置页；
+1. 打开 <https://www.pushplus.plus>，用微信扫码登录 → 在“一对一推送”里复制 **Token**（32 位）；
+2. 把 Token 粘贴到设置页；
 3. **网页访问地址** 填写手机能打开的地址，例如 `http://你的NAS地址:8080`，或你自己的反向代理域名 `https://你的域名`（推送里的链接会用到）；
-4. 勾选“新增录像时推送”“任务失败时推送”，点该模块 **保存**。当 SendKey 或地址发生变化时会自动发一条测试推送。
+4. 勾选“新增录像时推送”“任务失败时推送”，点该模块 **保存**。当 Token 或地址发生变化时会自动发一条测试推送。
 
-自动识别三种 Key：`SCT…`（Server酱 Turbo）、`sctp<UID>t…`（Server酱³，地址自动用 `UID.push.ft07.com`）、`scx-<UID>-…`（Server酱 Max）。免费额度约每天 5 条，事件多时建议只开需要的开关。
+推送走 PushPlus 的 `/send` 接口并使用 `markdown` 模板；免费账号有每日条数限制，事件多时建议只开需要的开关。**从旧版本升级的注意**：原先的 Server酱 SendKey 不再使用，需要到 PushPlus 重新获取 Token 并填写。
 
 ### 4. 导出与保留（可选）
 
@@ -138,7 +138,7 @@ docker run -d --name shenmou-archive --restart unless-stopped \
 
 ```
 /data/
-├─ config.json          全部配置（账号、密码MD5、推送Key、平台密码哈希、计划等）
+├─ config.json          全部配置（账号、密码MD5、推送 Token、平台密码哈希、计划等）
 ├─ archive.db           SQLite：任务、录像索引、事件窗口
 ├─ events/<SN>/<日期>/  clips/*.mp4（事件片段）、snapshots/*.jpg（抓拍图）、events.json
 ├─ recordings/<SN>/<日期>/  手动时段录像
@@ -160,7 +160,7 @@ docker run -d --name shenmou-archive --restart unless-stopped \
 | `SM_DEVICE` | 可选：默认设备 SN（一般留空，测试连接后自动回填） | 空 |
 | `SM_PRODUCT_KEY` | 可选：默认 ProductKey（一般留空，测试连接后自动回填） | 空 |
 
-神眸账号、密码、Server酱 SendKey、平台密码均只在网页“设置”中维护，**不读取环境变量**。
+神眸账号、密码、PushPlus Token、平台密码均只在网页“设置”中维护，**不读取环境变量**。
 
 ---
 
@@ -169,7 +169,7 @@ docker run -d --name shenmou-archive --restart unless-stopped \
 - **打开网页需要登录 / 空白**：若已设置平台访问密码，先出现登录页属正常；输入设置的平台密码。若空白且无登录框，确认镜像版本与反向代理缓存，刷新页面或清理浏览器缓存。
 - **测试连接失败**：核对神眸账号密码；确认容器能出站访问 `api-cn.superacme.com:443`、`47.110.227.144:8889` 及 SFU UDP 端口。
 - **任务提示“设备未返回视频数据”**：该时段已超出 TF 卡保存范围、设备离线，或正被官方客户端占用（同一设备同时只能拉一路流）。
-- **任务失败 / 新增录像通知**：在设置中填好 Server酱 SendKey，保存后自动测试。
+- **任务失败 / 新增录像通知**：在设置中填好 PushPlus Token，保存后自动测试。
 - **浏览器无法播放原视频**：HEVC 支持因浏览器而异，在播放器点“生成兼容预览 (720p H.264)”。
 - **手机浏览器打开异常**：建议使用 Chrome、Edge 或手机自带浏览器；若页面空白，先强制刷新或清理浏览器缓存后重试。
 - **拉取 `latest` 后版本仍是旧的**：常见于 NAS 上的 Docker 镜像加速器缓存了 `latest` 标签，或只重启没有重建容器。可改用固定版本标签拉取（如 `docker pull xuemengjie1996/shenmou-archive:1.5.1`）或指定 digest；用 `docker image inspect xuemengjie1996/shenmou-archive:latest --format '{{.RepoDigests}}'` 核对 digest 是否与 Docker Hub Tags 页上 `latest` 一致，再 `up -d --force-recreate`。

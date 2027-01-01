@@ -1301,14 +1301,12 @@ async function clearFinished() {
 }
 
 /* ---------- settings ---------- */
-function detectProvider(k) {
+function describeToken(k) {
   k = (k || '').trim();
-  if (!k) return '支持 Server酱 Turbo（SCT 开头）、Server酱³（sctp 开头）、Server酱 Max（scx- 开头），按 Key 前缀自动识别。';
-  if (k.startsWith('scx-')) return '已识别：Server酱 Max';
-  if (k.toLowerCase().startsWith('sctp')) return '已识别：Server酱³';
-  return '已识别：Server酱 Turbo';
+  if (!k) return '在 pushplus.plus 微信扫码登录，复制“一对一推送”中的 Token 填到这里。';
+  return `已填写 PushPlus Token（${k.length} 位）`;
 }
-$('stSendKey').addEventListener('input', e => { $('sendKeyHint').textContent = detectProvider(e.target.value); });
+$('stPushToken').addEventListener('input', e => { $('pushTokenHint').textContent = describeToken(e.target.value); });
 
 async function loadSettings() {
   try {
@@ -1329,11 +1327,11 @@ async function loadSettings() {
     $('stKeepDays').value = (c.retention && c.retention.days) || 0;
     $('stKeepGB').value = (c.retention && c.retention.max_gb) || 0;
     const push = c.push || {};
-    $('stSendKey').value = '';
-    $('stSendKey').placeholder = push.has_sendkey ? `已设置（${push.provider || '已配置'}），留空表示不修改` : '请输入 SendKey';
-    $('sendKeyHint').textContent = push.has_sendkey
-      ? `当前已配置：${push.provider || 'Server酱'}（留空保持，输入新 Key 可更换）`
-      : detectProvider('');
+    $('stPushToken').value = '';
+    $('stPushToken').placeholder = push.has_token ? `已设置（${push.provider || 'PushPlus'}），留空表示不修改` : '请输入 PushPlus Token';
+    $('pushTokenHint').textContent = push.has_token
+      ? `当前已配置：${push.provider || 'PushPlus'}（留空保持，输入新 Token 可更换）`
+      : describeToken('');
     $('stBaseUrl').value = push.base_url || location.origin;
     $('stPushRec').checked = push.notify_recording !== false;
     $('stPushFail').checked = push.notify_failure !== false;
@@ -1442,7 +1440,7 @@ async function saveStorage() {
 async function savePush() {
   const body = {
     push: {
-      sendkey: $('stSendKey').value.trim(),
+      token: $('stPushToken').value.trim(),
       base_url: $('stBaseUrl').value.trim(),
       notify_recording: $('stPushRec').checked,
       notify_failure: $('stPushFail').checked,
@@ -1453,7 +1451,7 @@ async function savePush() {
     const r = await api('/api/config', { method: 'PUT', body: JSON.stringify(body) });
     let msg = '推送设置已保存';
     if (r && r.push_test) {
-      msg += r.push_test.ok ? '；测试推送已发送，请查看 Server酱 消息' : ('；测试推送失败：' + r.push_test.message);
+      msg += r.push_test.ok ? '；测试推送已发送，请查看 PushPlus 消息' : ('；测试推送失败：' + r.push_test.message);
     }
     toast(msg, (r && r.push_test && !r.push_test.ok) ? 7000 : 4200);
     loadSettings();
@@ -1462,7 +1460,7 @@ async function savePush() {
 async function sendTestPush() {
   try {
     const r = await api('/api/push/test', { method: 'POST', body: '{}' });
-    toast(r.ok ? '测试推送已发送，请查看 Server酱 消息' : ('测试推送失败：' + r.message), r.ok ? 3500 : 6500);
+    toast(r.ok ? '测试推送已发送，请查看 PushPlus 消息' : ('测试推送失败：' + r.message), r.ok ? 3500 : 6500);
   } catch (e) { if (!e.auth) toast(e.message, 5000); }
 }
 async function changePassword() {
