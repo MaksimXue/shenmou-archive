@@ -12,8 +12,8 @@ DEFAULT_CONFIG = {
     "product_key": os.environ.get("SM_PRODUCT_KEY") or "",
     "account": {"user": "", "pass_md5": ""},
     "service": {"enabled": True},
-    "push": {"token": "", "base_url": "", "notify_recording": True, "notify_failure": True,
-             "notify_disk_warning": True},
+    "push": {"token": "", "channel": "wechat", "base_url": "", "notify_recording": True,
+             "notify_failure": True, "notify_disk_warning": True},
     "auth": {"password_hash": "", "salt": "", "session_secret": "", "share_epoch": 0},
     "events": {
         "enabled": True,

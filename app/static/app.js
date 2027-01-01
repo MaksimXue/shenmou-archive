@@ -1329,6 +1329,7 @@ async function loadSettings() {
     const push = c.push || {};
     $('stPushToken').value = '';
     $('stPushToken').placeholder = push.has_token ? `已设置（${push.provider || 'PushPlus'}），留空表示不修改` : '请输入 PushPlus Token';
+    $('stPushChannel').value = push.channel === 'app' ? 'app' : 'wechat';
     $('pushTokenHint').textContent = push.has_token
       ? `当前已配置：${push.provider || 'PushPlus'}（留空保持，输入新 Token 可更换）`
       : describeToken('');
@@ -1441,6 +1442,7 @@ async function savePush() {
   const body = {
     push: {
       token: $('stPushToken').value.trim(),
+      channel: $('stPushChannel').value,
       base_url: $('stBaseUrl').value.trim(),
       notify_recording: $('stPushRec').checked,
       notify_failure: $('stPushFail').checked,

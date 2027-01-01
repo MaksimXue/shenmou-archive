@@ -6,10 +6,21 @@ from . import config
 API_URL = "https://www.pushplus.plus/send"
 TITLE_MAX = 100        # PushPlus 标题最长 100 字符
 CONTENT_MAX = 20000    # PushPlus 正文长度上限，超出会被截断
+CHANNELS = {"wechat": "微信公众号", "app": "PushPlus App"}
+DEFAULT_CHANNEL = "wechat"
 
 
 def provider_of(token):
     return "PushPlus" if (token or "").strip() else ""
+
+
+def normalize_channel(channel):
+    c = str(channel or "").strip().lower()
+    return c if c in CHANNELS else DEFAULT_CHANNEL
+
+
+def channel_label(channel):
+    return CHANNELS[normalize_channel(channel)]
 
 
 def _clean_title(title):
@@ -27,6 +38,7 @@ def send(cfg, title, desp="", timeout=12):
         "title": _clean_title(title),
         "content": (str(desp or "") or _clean_title(title))[:CONTENT_MAX],
         "template": "markdown",
+        "channel": normalize_channel(push.get("channel")),
     }
     try:
         r = requests.post(API_URL, json=payload, timeout=timeout)
@@ -65,7 +77,7 @@ def send_test(cfg):
     base = _base_url(cfg)
     desp = "\n\n".join([
         "PushPlus 推送配置成功，后续有**新录像入库**、**任务失败**或**磁盘告警**时会通过这里通知你。",
-        f"**推送通道**：{provider_of(push.get('token')) or 'PushPlus'}",
+        f"**推送通道**：{provider_of(push.get('token')) or 'PushPlus'}（{channel_label(push.get('channel'))}）",
         f"**网页地址**：{base or '未配置'}",
         _link_line(cfg, "#overview", "点击打开神眸录像归档"),
     ])

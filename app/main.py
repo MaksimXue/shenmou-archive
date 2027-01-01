@@ -10,7 +10,7 @@ from . import config, db, events, logs, notify, reconcile, share, worker
 from .auth import AccountSession, reset_login_cache, test_device_with_credentials
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-APP_VERSION = "1.7.7"
+APP_VERSION = "1.7.8"
 APP_START = int(time.time())
 
 
@@ -1425,6 +1425,7 @@ def put_config(req: ConfigReq):
     if req.push is not None:
         p = cfg.setdefault("push", {})
         old_key, old_base = p.get("token") or "", p.get("base_url") or ""
+        old_channel = notify.normalize_channel(p.get("channel"))
         if "base_url" in req.push:
             bu = str(req.push.get("base_url") or "").strip().rstrip("/")
             if bu and not re.match(r"^https?://", bu, re.I):
@@ -1433,11 +1434,14 @@ def put_config(req: ConfigReq):
         for k in ("notify_recording", "notify_failure", "notify_disk_warning"):
             if k in req.push:
                 p[k] = bool(req.push[k])
+        if "channel" in req.push:
+            p["channel"] = notify.normalize_channel(req.push.get("channel"))
         sk = str(req.push.get("token") or "").strip()
         if sk:
             p["token"] = sk
         p.pop("sendkey", None)
-        push_changed = (p.get("token") != old_key) or (p.get("base_url") != old_base)
+        push_changed = ((p.get("token") != old_key) or (p.get("base_url") != old_base)
+                        or (notify.normalize_channel(p.get("channel")) != old_channel))
     config.save_config(cfg)
     config.ensure_dirs(cfg)
     try:

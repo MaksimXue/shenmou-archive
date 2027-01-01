@@ -8,7 +8,7 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" type="image/png" href="/static/logo.png?v=1.7.6">
   <link rel="apple-touch-icon" href="/static/icon-192.png?v=1.7.6">
-  <link rel="stylesheet" href="/static/style.css?v=1.7.7">
+  <link rel="stylesheet" href="/static/style.css?v=1.7.8">
 </head>
 <body>
   <header class="topbar">
@@ -219,6 +219,8 @@
           <h3>消息推送（PushPlus）</h3>
           <div class="form-row"><label>Token</label><input id="stPushToken" class="input" autocomplete="off" placeholder="请输入 PushPlus Token"></div>
           <p class="hint" id="pushTokenHint">在 pushplus.plus 微信扫码登录，复制“一对一推送”中的 Token 填到这里。</p>
+          <div class="form-row"><label>推送通道</label><select id="stPushChannel" class="input"><option value="wechat">微信公众号</option><option value="app">PushPlus App</option></select></div>
+          <p class="hint">选 App 通道需在手机安装 PushPlus App 并用同一微信登录。</p>
           <div class="form-row"><label>网页访问地址</label><input id="stBaseUrl" class="input" placeholder="http://NAS_IP:8080"></div>
           <p class="hint">推送里的“打开网页”链接使用该地址，需填手机能访问的地址（如 http://NAS_IP:8080 或你的反向代理域名）。</p>
           <div class="form-row"><label>新增录像时推送</label><input type="checkbox" id="stPushRec"></div>
@@ -418,6 +420,6 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=1.7.7"></script>
+  <script src="/static/app.js?v=1.7.8"></script>
 </body>
 </html>
